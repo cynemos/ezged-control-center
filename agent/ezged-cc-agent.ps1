@@ -15,7 +15,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '0.4.3'
+$AgentVersion = '0.4.4'
 $BaseDir = Split-Path -Parent $ConfigPath
 $LogFile = Join-Path $BaseDir 'agent.log'
 $StateFile = Join-Path $BaseDir 'state.json'
@@ -781,6 +781,26 @@ function Get-WindowsUpdateState {
   }
 }
 
+# Version EzGED (3.5, 4.2...) : revision.txt ne donne que la revision. Les fichiers Python compiles
+# gardent le chemin de compilation (usr\local\4.2\ezged\...) : la plus haute version trouvee dans bin et lib
+# est la version installee (des fichiers inchanges d'une version precedente peuvent rester).
+function Get-EzgedVersion {
+  $base = Join-Path $Root 'usr\local\nchp\ezged'
+  $files = @('bin', 'lib') | ForEach-Object { Get-ChildItem (Join-Path $base $_) -Filter '*.pyc' -File -ErrorAction SilentlyContinue }
+  $latin1 = [Text.Encoding]::GetEncoding(28591)
+  $best = $null
+  foreach ($f in ($files | Select-Object -First 400)) {
+    if ($f.Length -gt 5MB) { continue }
+    $text = $latin1.GetString([IO.File]::ReadAllBytes($f.FullName))
+    foreach ($m in [regex]::Matches($text, 'usr[\\/]local[\\/](\d+\.\d+)[\\/]ezged')) {
+      $v = [version]$m.Groups[1].Value
+      if (-not $best -or $v -gt $best) { $best = $v }
+    }
+  }
+  if ($best) { return $best.ToString() }
+  return $null
+}
+
 function Get-Inventory {
   $os = Get-CimInstance Win32_OperatingSystem
   $nt = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
@@ -810,7 +830,9 @@ function Get-Inventory {
       installDate = ConvertTo-IsoDate $os.InstallDate
     }
     versions       = [ordered]@{
-      ezged   = Invoke-Safe 'ezged-version' { if (Test-Path $revisionFile) { (Get-Content $revisionFile -Raw).Trim() } }
+      # Revision (revision.txt : "13 (32385)" ou "32444") et version (4.2) d'EzGED.
+      ezged   = Invoke-Safe 'ezged-revision' { if (Test-Path $revisionFile) { (Get-Content $revisionFile -Raw).Trim() } }
+      ezgedVersion = Invoke-Safe 'ezged-version' { Get-EzgedVersion }
       apache  = Invoke-Safe 'apache-version' { Get-ExeVersion (Join-Path $ApacheRoot 'bin\httpd.exe') @('-v') 'Apache/(\S+)' }
       php     = Invoke-Safe 'php-version' { Get-ExeVersion (Join-Path $ApacheRoot 'php\php.exe') @('-v') 'PHP (\S+)' }
       mariadb = Invoke-Safe 'mariadb-version' { Get-ExeVersion (Join-Path $Root 'mysql\bin\mysqld.exe') @('--version') 'Ver (\S+)' }

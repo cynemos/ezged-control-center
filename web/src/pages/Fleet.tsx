@@ -91,7 +91,7 @@ function Tile({ s, i }: { s: ServerSummary; i: number }) {
         <Meta label="Veeam" title="Dernière sauvegarde Veeam réussie">
           {s.veeamAgeHours === null ? <span className="text-muted">—</span> : <span className={s.veeamAgeHours > 74 ? 'text-warn' : ''}>{hours(s.veeamAgeHours)}</span>}
         </Meta>
-        <Meta label="EzGED" title="Version EzGED">
+        <Meta label="EzGED" title={s.versions.ezgedRevision ? `Version EzGED · révision ${s.versions.ezgedRevision}` : 'Version EzGED'}>
           <span className="tabular-nums">{s.versions.ezged ?? '—'}</span>
         </Meta>
         <Meta label="Contact" title="Dernier rapport de l'agent">
@@ -357,7 +357,9 @@ export default function Fleet() {
                   <td className="whitespace-normal">
                     <HealthSummary lights={s.health} />
                   </td>
-                  <td className="tabular-nums">{s.versions.ezged ?? '—'}</td>
+                  <td className="tabular-nums" title={s.versions.ezgedRevision ? `Révision ${s.versions.ezgedRevision}` : undefined}>
+                    {s.versions.ezged ?? '—'}
+                  </td>
                   <td>
                     <span className="flex gap-1">
                       {s.alerts.critical > 0 && <Pill tone="crit">{s.alerts.critical} crit.</Pill>}

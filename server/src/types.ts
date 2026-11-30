@@ -128,7 +128,8 @@ export interface Snapshot {
 
 export interface Inventory {
   os?: { caption?: string; version?: string; build?: string; installDate?: string };
-  versions?: { ezged?: string; apache?: string; php?: string; mariadb?: string };
+  // ezged = révision (revision.txt), ezgedVersion = version 3.5, 4.2... (agent 0.4.4).
+  versions?: { ezged?: string; ezgedVersion?: string; apache?: string; php?: string; mariadb?: string };
   ezged?: {
     root?: string;
     port?: string;

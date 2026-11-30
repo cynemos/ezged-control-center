@@ -25,16 +25,9 @@ function cmpVersion(a: string, b: string): number {
   return 0;
 }
 
-/**
- * Révision EzGED : le fichier revision.txt contient selon les serveurs « 32444 » ou « 123 (31829) ».
- * Seul le numéro de révision (entre parenthèses, ou seul) se compare d'un serveur à l'autre.
- */
-function ezgedRevision(v: string): string {
-  return v.match(/\((\d+)\)/)?.[1] ?? v.match(/^\s*(\d+)\s*$/)?.[1] ?? v;
-}
-
-function cmpComponent(k: Key, a: string, b: string): number {
-  return k === 'ezged' ? cmpVersion(ezgedRevision(a), ezgedRevision(b)) : cmpVersion(a, b);
+/** EzGED se compare par version (v3.5, v4.2) ; la révision n'est affichée qu'en complément. */
+function cmpComponent(_k: Key, a: string, b: string): number {
+  return cmpVersion(a, b);
 }
 
 /** Version Windows lisible (24H2, 22H2) ; les anciens systèmes ne remontent que « 10.0.17763 ». */
@@ -325,6 +318,9 @@ export default function Versions() {
                         >
                           {v}
                         </span>
+                      )}
+                      {k === 'ezged' && s.versions.ezgedRevision && (
+                        <div className="mt-0.5 text-[11px] text-muted">rév. {s.versions.ezgedRevision}</div>
                       )}
                     </td>
                   );

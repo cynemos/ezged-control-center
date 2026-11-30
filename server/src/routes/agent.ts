@@ -18,6 +18,7 @@ const INVENTORY_INTERVAL_MIN = 60;
 function versionMap(inv: Inventory | null | undefined): Record<string, string> {
   const v = inv?.versions ?? {};
   const out: Record<string, string> = {};
+  if (v.ezgedVersion) out.ezgedVersion = `v${v.ezgedVersion}`;
   if (v.ezged) out.ezged = v.ezged;
   if (v.apache) out.apache = v.apache;
   if (v.php) out.php = v.php;
@@ -214,7 +215,8 @@ export function agentRoutes(app: FastifyInstance, db: Db) {
       const before = versionMap(server.inventory);
       const after = versionMap(inventory);
       for (const [component, v] of Object.entries(after)) {
-        if (server.inventory && before[component] !== v) {
+        // Version EzGED remontée à partir de l'agent 0.4.4 : sa première apparition n'est pas un changement.
+        if (server.inventory && before[component] !== v && !(component === 'ezgedVersion' && before[component] === undefined)) {
           await db.query(
             'INSERT INTO version_history (server_id, component, old_version, new_version) VALUES ($1, $2, $3, $4)',
             [server.id, component, before[component] ?? null, v],

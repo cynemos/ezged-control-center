@@ -6,6 +6,16 @@ import { Button, Card, Gauge, HealthLights, Kv, Pill, Ring, STATUS_HEX, Segmente
 import { ago, bytes, dateTime, hours } from '../format';
 import { usePoll } from '../hooks';
 
+// Libellés de l'historique des versions.
+const COMPONENT: Record<string, string> = {
+  ezgedVersion: 'EzGED',
+  ezged: 'Révision EzGED',
+  apache: 'Apache',
+  php: 'PHP',
+  mariadb: 'MariaDB',
+  windows: 'Windows',
+};
+
 // Événements des journaux Windows remontés par l'agent 0.4.3 pour les services surveillés.
 const EVENT_LABEL: Record<string, string> = {
   crash: 'Arrêt brutal',
@@ -166,6 +176,7 @@ export default function Server() {
           <Kv
             rows={[
               ['EzGED', s.versions.ezged],
+              ['Révision EzGED', s.versions.ezgedRevision],
               ['Apache', s.versions.apache],
               ['PHP', s.versions.php],
               ['MariaDB', s.versions.mariadb],
@@ -424,7 +435,7 @@ export default function Server() {
                 {s.versionHistory.map((v, i) => (
                   <tr key={i}>
                     <td className="text-muted">{dateTime(v.changed_at)}</td>
-                    <td>{v.component}</td>
+                    <td>{COMPONENT[v.component] ?? v.component}</td>
                     <td className="text-muted">{v.old_version ?? '—'}</td>
                     <td>→ {v.new_version}</td>
                   </tr>

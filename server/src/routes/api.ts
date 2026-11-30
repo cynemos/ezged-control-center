@@ -108,7 +108,9 @@ function summary(r: ServerRow) {
     httpMs: r.snapshot?.http?.ms ?? null,
     pendingReboot: r.snapshot?.pendingReboot ?? false,
     versions: {
-      ezged: r.inventory?.versions?.ezged ?? null,
+      // Version EzGED (v3.5, v4.2...) ; la révision (revision.txt) est donnée à part.
+      ezged: r.inventory?.versions?.ezgedVersion ? `v${r.inventory.versions.ezgedVersion}` : null,
+      ezgedRevision: r.inventory?.versions?.ezged ?? null,
       apache: r.inventory?.versions?.apache ?? null,
       php: r.inventory?.versions?.php ?? null,
       mariadb: r.inventory?.versions?.mariadb ?? null,
