@@ -55,6 +55,8 @@ CREATE TABLE IF NOT EXISTS alerts (
 CREATE UNIQUE INDEX IF NOT EXISTS alerts_one_open ON alerts (server_id, rule) WHERE closed_at IS NULL;
 -- Dernier rappel envoyé pour une alerte « GED hors service » restée ouverte.
 ALTER TABLE alerts ADD COLUMN IF NOT EXISTS reminded_at TIMESTAMPTZ;
+-- Cause lue dans les journaux Windows (arrêt d'un service GED), conservée avec l'alerte pour l'historique.
+ALTER TABLE alerts ADD COLUMN IF NOT EXISTS detail TEXT;
 
 CREATE TABLE IF NOT EXISTS version_history (
   id          SERIAL PRIMARY KEY,

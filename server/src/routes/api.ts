@@ -209,7 +209,7 @@ export function apiRoutes(app: FastifyInstance, db: Db) {
       const [row] = await db.query<ServerRow>(`${SERVER_SELECT} WHERE s.id = $1`, [req.params.id]);
       if (!row) return reply.code(404).send({ error: 'Introuvable' });
       const alerts = await db.query(
-        `SELECT id, rule, severity, message, opened_at, closed_at, acked FROM alerts
+        `SELECT id, rule, severity, message, detail, opened_at, closed_at, acked FROM alerts
           WHERE server_id = $1 ORDER BY closed_at IS NOT NULL, opened_at DESC LIMIT 50`,
         [row.id],
       );
@@ -316,7 +316,7 @@ export function apiRoutes(app: FastifyInstance, db: Db) {
     priv.get<{ Querystring: { state?: string } }>('/api/alerts', async (req) => {
       const open = req.query.state !== 'all';
       return db.query(
-        `SELECT a.id, a.server_id, a.rule, a.severity, a.message, a.opened_at, a.closed_at, a.acked,
+        `SELECT a.id, a.server_id, a.rule, a.severity, a.message, a.detail, a.opened_at, a.closed_at, a.acked,
                 COALESCE(s.display_name, s.hostname) AS server_name, c.name AS client_name
            FROM alerts a JOIN servers s ON s.id = a.server_id LEFT JOIN clients c ON c.id = s.client_id
           ${open ? 'WHERE a.closed_at IS NULL' : ''}

@@ -11,7 +11,7 @@ interface Outage {
   lastSeen: string | null;
   online: boolean;
   acked: boolean;
-  services: { alertId: number; name: string; message: string; since: string }[];
+  services: { alertId: number; name: string; message: string; detail: string | null; since: string }[];
 }
 
 const LABEL: Record<string, string> = { 'Apache2.4': 'Apache', EzGED: 'EzGED', MySQL: 'MySQL' };
@@ -71,7 +71,7 @@ export function GedOutageBanner() {
       seen.current.add(o.id);
       if (perm === 'granted') {
         const n = new Notification(`GED hors service – ${o.client ? `${o.client} / ` : ''}${o.name}`, {
-          body: o.services.map((s) => s.message).join('\n'),
+          body: o.services.map((s) => (s.detail ? `${s.message} – ${s.detail.split('\n')[0]}` : s.message)).join('\n'),
           tag: `ged-${o.id}`,
           requireInteraction: true,
         });
@@ -153,6 +153,13 @@ export function GedOutageBanner() {
                   </button>
                 )}
               </span>
+              {o.services
+                .filter((s) => s.detail)
+                .map((s) => (
+                  <span key={`d-${s.name}`} className="basis-full whitespace-pre-line text-xs text-text/75">
+                    <strong className="text-crit">{LABEL[s.name] ?? s.name}</strong> – {s.detail}
+                  </span>
+                ))}
             </li>
           ))}
         </ul>

@@ -1,6 +1,7 @@
 import { config } from './config.js';
 import type { Db } from './db.js';
 import { notify } from './notify.js';
+import { serviceCause } from './servicecause.js';
 import type { Inventory, Snapshot } from './types.js';
 
 export type Severity = 'warning' | 'critical';
@@ -9,6 +10,8 @@ export interface Finding {
   rule: string; // clé stable, ex. "disk:C:" ou "service:EzGED"
   severity: Severity;
   message: string;
+  /** Cause lue dans les journaux Windows (arrêt d'un service GED). */
+  detail?: string | null;
 }
 
 // Seuils d'alerte. À ajuster selon le parc.
@@ -77,7 +80,12 @@ export function evaluate(snap: Snapshot, inv: Inventory | null, recentCpu: numbe
 
   for (const s of snap.services ?? []) {
     if (CRITICAL_SERVICES.includes(s.name) && s.status !== 'Running')
-      out.push({ rule: `service:${s.name}`, severity: 'critical', message: `Service ${s.name} : ${s.status}` });
+      out.push({
+        rule: `service:${s.name}`,
+        severity: 'critical',
+        message: `Service ${s.name} : ${s.status}`,
+        detail: serviceCause(s.name, snap.serviceEvents),
+      });
   }
 
   if (snap.http && !snap.http.ok)
@@ -218,6 +226,7 @@ interface OpenAlert {
   rule: string;
   severity: Severity;
   message: string;
+  detail: string | null;
 }
 
 type Log = (msg: string) => void;
@@ -238,7 +247,7 @@ async function serverLabel(db: Db, serverId: string): Promise<string> {
  */
 export async function syncAlerts(db: Db, serverId: string, findings: Finding[], scope: 'report' | 'offline', log: Log) {
   const open = await db.query<OpenAlert>(
-    'SELECT id, rule, severity, message FROM alerts WHERE server_id = $1 AND closed_at IS NULL',
+    'SELECT id, rule, severity, message, detail FROM alerts WHERE server_id = $1 AND closed_at IS NULL',
     [serverId],
   );
   const openByRule = new Map(open.map((a) => [a.rule, a]));
@@ -247,16 +256,25 @@ export async function syncAlerts(db: Db, serverId: string, findings: Finding[], 
   for (const f of findings) {
     const existing = openByRule.get(f.rule);
     if (!existing) {
-      await db.query('INSERT INTO alerts (server_id, rule, severity, message) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING', [
-        serverId,
-        f.rule,
+      await db.query(
+        'INSERT INTO alerts (server_id, rule, severity, message, detail) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING',
+        [serverId, f.rule, f.severity, f.message, f.detail ?? null],
+      );
+      if (isGedRule(f.rule))
+        void notify(
+          `[EzGed ControlCenter] GED HORS SERVICE – ${label}`,
+          `${f.message}\n${GED_IMPACT}${f.detail ? `\nCause (journaux Windows) :\n${f.detail}` : ''}`,
+          log,
+        );
+      else void notify(`[EzGed ControlCenter] ${f.severity === 'critical' ? 'CRITIQUE' : 'Alerte'} – ${label}`, f.message, log);
+    } else if (existing.severity !== f.severity || existing.message !== f.message || (f.detail && f.detail !== existing.detail)) {
+      // Cause gardée si le rapport n'en apporte pas (journaux en cache, événement sorti des 24 h).
+      await db.query('UPDATE alerts SET severity = $2, message = $3, detail = COALESCE($4, detail) WHERE id = $1', [
+        existing.id,
         f.severity,
         f.message,
+        f.detail ?? null,
       ]);
-      if (isGedRule(f.rule)) void notify(`[EzGed ControlCenter] GED HORS SERVICE – ${label}`, `${f.message}\n${GED_IMPACT}`, log);
-      else void notify(`[EzGed ControlCenter] ${f.severity === 'critical' ? 'CRITIQUE' : 'Alerte'} – ${label}`, f.message, log);
-    } else if (existing.severity !== f.severity || existing.message !== f.message) {
-      await db.query('UPDATE alerts SET severity = $2, message = $3 WHERE id = $1', [existing.id, f.severity, f.message]);
       if (existing.severity === 'warning' && f.severity === 'critical')
         void notify(`[EzGed ControlCenter] CRITIQUE – ${label}`, f.message, log);
     }
@@ -302,7 +320,7 @@ export interface Outage {
   lastSeen: string | null;
   online: boolean;
   acked: boolean;
-  services: { alertId: number; name: string; message: string; since: string }[];
+  services: { alertId: number; name: string; message: string; detail: string | null; since: string }[];
 }
 
 /** Serveurs dont au moins un des trois services GED est arrêté (alerte ouverte), le plus ancien en premier. */
@@ -315,11 +333,12 @@ export async function gedOutages(db: Db): Promise<Outage[]> {
     last_seen: Date | null;
     rule: string;
     message: string;
+    detail: string | null;
     opened_at: Date;
     acked: boolean;
   }>(
     `SELECT a.id, a.server_id, COALESCE(s.display_name, s.hostname) AS name, c.name AS client, s.last_seen,
-            a.rule, a.message, a.opened_at, a.acked
+            a.rule, a.message, a.detail, a.opened_at, a.acked
        FROM alerts a JOIN servers s ON s.id = a.server_id LEFT JOIN clients c ON c.id = s.client_id
       WHERE a.closed_at IS NULL AND a.rule = ANY($1::text[])
       ORDER BY a.opened_at`,
@@ -343,7 +362,7 @@ export async function gedOutages(db: Db): Promise<Outage[]> {
       };
       by.set(r.server_id, o);
     }
-    o.services.push({ alertId: r.id, name: r.rule.slice('service:'.length), message: r.message, since });
+    o.services.push({ alertId: r.id, name: r.rule.slice('service:'.length), message: r.message, detail: r.detail, since });
     o.acked &&= r.acked;
   }
   return [...by.values()];
@@ -355,7 +374,7 @@ export async function remindGedOutages(db: Db, log: Log) {
     `UPDATE alerts SET reminded_at = now()
       WHERE closed_at IS NULL AND NOT acked AND rule = ANY($1::text[])
         AND COALESCE(reminded_at, opened_at) < now() - ($2 || ' minutes')::interval
-      RETURNING id, server_id, rule, severity, message, opened_at`,
+      RETURNING id, server_id, rule, severity, message, detail, opened_at`,
     [GED_RULES, String(GED_REMIND_MINUTES)],
   );
   for (const a of due) {
@@ -363,7 +382,7 @@ export async function remindGedOutages(db: Db, log: Log) {
     const min = (Date.now() - new Date(a.opened_at).getTime()) / 60_000;
     void notify(
       `[EzGed ControlCenter] RAPPEL GED HORS SERVICE depuis ${duration(min)} – ${label}`,
-      `${a.message}\n${GED_IMPACT}\nAcquitter l'alerte dans la console arrête les rappels.`,
+      `${a.message}\n${GED_IMPACT}${a.detail ? `\nCause (journaux Windows) :\n${a.detail}` : ''}\nAcquitter l'alerte dans la console arrête les rappels.`,
       log,
     );
   }
@@ -384,6 +403,7 @@ export interface OutageEvent {
   minutes: number;
   acked: boolean;
   context: string[];
+  detail: string | null;
 }
 
 /** Historique des arrêts d'Apache, EzGED ou MySQL sur la période, le plus récent en premier. */
@@ -395,13 +415,14 @@ export async function gedOutageHistory(db: Db, days: number): Promise<OutageEven
     client: string | null;
     rule: string;
     message: string;
+    detail: string | null;
     opened_at: Date;
     closed_at: Date | null;
     acked: boolean;
     context: string[] | null;
   }>(
     `SELECT a.id, a.server_id, COALESCE(s.display_name, s.hostname) AS server, c.name AS client,
-            a.rule, a.message, a.opened_at, a.closed_at, a.acked,
+            a.rule, a.message, a.detail, a.opened_at, a.closed_at, a.acked,
             (SELECT array_agg(DISTINCT x.message) FROM alerts x
               WHERE x.server_id = a.server_id AND x.id <> a.id
                 AND (x.rule = ANY($3::text[]) OR x.rule LIKE 'disk:%')
@@ -427,6 +448,7 @@ export async function gedOutageHistory(db: Db, days: number): Promise<OutageEven
       minutes: Math.max(0, Math.round(((closed ?? new Date()).getTime() - opened.getTime()) / 60_000)),
       acked: r.acked,
       context: r.context ?? [],
+      detail: r.detail,
     };
   });
 }

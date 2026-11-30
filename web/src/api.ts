@@ -86,6 +86,8 @@ export interface AlertRow {
   rule: string;
   severity: 'warning' | 'critical';
   message: string;
+  /** Cause lue dans les journaux Windows (arrêt d'Apache, EzGED ou MySQL). */
+  detail?: string | null;
   opened_at: string;
   closed_at: string | null;
   acked: boolean;

@@ -1,8 +1,8 @@
-import { useMemo, useState } from "react";
-import { Link } from "react-router";
-import { Pill, Segmented } from "../components/ui";
-import { dateTime } from "../format";
-import { usePoll } from "../hooks";
+import { useMemo, useState } from 'react';
+import { Link } from 'react-router';
+import { Pill, Segmented } from '../components/ui';
+import { dateTime } from '../format';
+import { usePoll } from '../hooks';
 
 interface OutageEvent {
   id: number;
@@ -16,77 +16,68 @@ interface OutageEvent {
   minutes: number;
   acked: boolean;
   context: string[];
+  /** Cause lue dans les journaux Windows par l'agent (0.4.3+). */
+  detail: string | null;
 }
 
 const SERVICE: Record<string, string> = {
-  "Apache2.4": "Apache",
-  EzGED: "EzGED",
-  MySQL: "MySQL",
+  'Apache2.4': 'Apache',
+  EzGED: 'EzGED',
+  MySQL: 'MySQL',
 };
 const STATE: Record<string, string> = {
-  Stopped: "service arrêté",
-  StartPending: "démarrage bloqué",
-  StopPending: "arrêt bloqué",
-  Paused: "service en pause",
-  NotFound: "service introuvable",
+  Stopped: 'service arrêté',
+  StartPending: 'démarrage bloqué',
+  StopPending: 'arrêt bloqué',
+  Paused: 'service en pause',
+  NotFound: 'service introuvable',
 };
 
 /** Motif lisible : la cause probable tirée des alertes voisines, sinon l'état du service. */
 function motif(e: OutageEvent): string {
+  // Cause des journaux Windows : « Arrêt brutal du service le 26/11 08:22 : ... » -> « Arrêt brutal du service ».
+  const real = e.detail?.match(/^(.*?) le \d{2}\/\d{2}/)?.[1];
+  if (real) return real;
   const has = (re: RegExp) => e.context.some((c) => re.test(c));
-  if (has(/BugCheck/i)) return "Écran bleu du serveur";
-  if (has(/Arrêt inattendu/i)) return "Arrêt inattendu du serveur";
-  if (has(/Aucun rapport de l'agent/i)) return "Serveur arrêté ou redémarré";
-  if (has(/^Disque .* plein|disque plein/i)) return "Disque plein";
-  if (has(/MariaDB/i)) return "Erreur MariaDB";
-  if (has(/Erreurs disque|NTFS/i)) return "Erreurs disque";
-  if (has(/Mémoire/i)) return "Mémoire saturée";
+  if (has(/BugCheck/i)) return 'Écran bleu du serveur';
+  if (has(/Arrêt inattendu/i)) return 'Arrêt inattendu du serveur';
+  if (has(/Aucun rapport de l'agent/i)) return 'Serveur arrêté ou redémarré';
+  if (has(/^Disque .* plein|disque plein/i)) return 'Disque plein';
+  if (has(/MariaDB/i)) return 'Erreur MariaDB';
+  if (has(/Erreurs disque|NTFS/i)) return 'Erreurs disque';
+  if (has(/Mémoire/i)) return 'Mémoire saturée';
   const s = STATE[e.state] ?? e.state;
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 function duration(min: number): string {
   if (min < 60) return `${min} min`;
-  if (min < 48 * 60)
-    return `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, "0")}`;
+  if (min < 48 * 60) return `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')}`;
   return `${Math.floor(min / 1440)} j ${Math.round((min % 1440) / 60)} h`;
 }
 
 function fold(s: string): string {
-  return s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 }
 
 function csv(rows: OutageEvent[]) {
   const cell = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
   const lines = [
-    [
-      "Client",
-      "Serveur",
-      "Service",
-      "Motif",
-      "État",
-      "Arrêt",
-      "Reprise",
-      "Durée (min)",
-      "Contexte",
-    ],
+    ['Client', 'Serveur', 'Service', 'Motif', 'État', 'Arrêt', 'Reprise', 'Durée (min)', 'Contexte'],
     ...rows.map((e) => [
-      e.client ?? "",
+      e.client ?? '',
       e.server,
       SERVICE[e.service] ?? e.service,
       motif(e),
       e.state,
       dateTime(e.openedAt),
-      e.closedAt ? dateTime(e.closedAt) : "en cours",
+      e.closedAt ? dateTime(e.closedAt) : 'en cours',
       e.minutes,
-      e.context.join(" | "),
+      e.context.join(' | '),
     ]),
   ];
-  const blob = new Blob(
-    ["﻿" + lines.map((l) => l.map(cell).join(";")).join("\r\n")],
-    { type: "text/csv;charset=utf-8" },
-  );
-  const a = document.createElement("a");
+  const blob = new Blob(['﻿' + lines.map((l) => l.map(cell).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = `arrets-ged-${new Date().toISOString().slice(0, 10)}.csv`;
   a.click();
@@ -95,22 +86,13 @@ function csv(rows: OutageEvent[]) {
 
 /** Onglet « Arrêts GED » de la page Alertes : historique des arrêts d'Apache, EzGED et MySQL. */
 export default function OutageHistory() {
-  const [days, setDays] = useState<"7" | "30" | "90" | "180">("30");
-  const [q, setQ] = useState("");
-  const { data } = usePoll<OutageEvent[]>(
-    `/api/outages/history?days=${days}`,
-    60_000,
-  );
+  const [days, setDays] = useState<'7' | '30' | '90' | '180'>('30');
+  const [q, setQ] = useState('');
+  const { data } = usePoll<OutageEvent[]>(`/api/outages/history?days=${days}`, 60_000);
 
   const rows = useMemo(() => {
     const f = fold(q.trim());
-    return (data ?? []).filter(
-      (e) =>
-        !f ||
-        fold(`${e.client ?? ""} ${e.server} ${e.service} ${motif(e)}`).includes(
-          f,
-        ),
-    );
+    return (data ?? []).filter((e) => !f || fold(`${e.client ?? ''} ${e.server} ${e.service} ${motif(e)}`).includes(f));
   }, [data, q]);
 
   // Récapitulatif par serveur : nombre d'arrêts et durée cumulée (services arrêtés en même temps comptés une fois).
@@ -145,13 +127,7 @@ export default function OutageHistory() {
     for (const s of m.values()) {
       const spans = rows
         .filter((e) => e.serverId === s.id)
-        .map(
-          (e) =>
-            [
-              new Date(e.openedAt).getTime(),
-              e.closedAt ? new Date(e.closedAt).getTime() : Date.now(),
-            ] as const,
-        )
+        .map((e) => [new Date(e.openedAt).getTime(), e.closedAt ? new Date(e.closedAt).getTime() : Date.now()] as const)
         .sort((a, b) => a[0] - b[0]);
       let total = 0;
       let [start, end] = spans[0] ?? [0, 0];
@@ -176,23 +152,22 @@ export default function OutageHistory() {
           value={days}
           onChange={setDays}
           options={[
-            ["7", "7 jours"],
-            ["30", "30 jours"],
-            ["90", "90 jours"],
-            ["180", "180 jours"],
+            ['7', '7 jours'],
+            ['30', '30 jours'],
+            ['90', '90 jours'],
+            ['180', '180 jours'],
           ]}
         />
         <input
           type="search"
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          onKeyDown={(e) => e.key === "Escape" && setQ("")}
+          onKeyDown={(e) => e.key === 'Escape' && setQ('')}
           placeholder="Client, serveur, service, motif…"
           className="w-64"
         />
         <span className="text-xs text-muted">
-          {rows.length} arrêt{rows.length > 1 ? "s" : ""} sur {perServer.length}{" "}
-          serveur{perServer.length > 1 ? "s" : ""}
+          {rows.length} arrêt{rows.length > 1 ? 's' : ''} sur {perServer.length} serveur{perServer.length > 1 ? 's' : ''}
         </span>
         <button
           onClick={() => csv(rows)}
@@ -218,23 +193,15 @@ export default function OutageHistory() {
               {perServer.map((s) => (
                 <tr key={s.id}>
                   <td>
-                    <Link
-                      to={`/serveurs/${s.id}`}
-                      className="font-medium hover:text-accent"
-                    >
+                    <Link to={`/serveurs/${s.id}`} className="font-medium hover:text-accent">
                       {s.server}
                     </Link>
-                    <div className="text-[11px] text-muted">
-                      {s.client ?? "non affecté"}
-                    </div>
+                    <div className="text-[11px] text-muted">{s.client ?? 'non affecté'}</div>
                   </td>
                   <td className="text-right tabular-nums">{s.count}</td>
-                  <td className="text-right tabular-nums">
-                    {duration(s.minutes)}
-                  </td>
+                  <td className="text-right tabular-nums">{duration(s.minutes)}</td>
                   <td className="text-xs text-muted">
-                    {dateTime(s.last)}{" "}
-                    {s.ongoing && <Pill tone="crit">en cours</Pill>}
+                    {dateTime(s.last)} {s.ongoing && <Pill tone="crit">en cours</Pill>}
                   </td>
                 </tr>
               ))}
@@ -258,62 +225,45 @@ export default function OutageHistory() {
           <tbody>
             {rows.map((e) => (
               <tr key={e.id}>
-                <td className="whitespace-nowrap text-xs">
-                  {dateTime(e.openedAt)}
-                </td>
+                <td className="whitespace-nowrap text-xs">{dateTime(e.openedAt)}</td>
                 <td className="max-w-[280px]">
-                  <Link
-                    to={`/serveurs/${e.serverId}`}
-                    className="block truncate font-medium hover:text-accent"
-                    title={e.server}
-                  >
+                  <Link to={`/serveurs/${e.serverId}`} className="block truncate font-medium hover:text-accent" title={e.server}>
                     {e.server}
                   </Link>
-                  <div className="truncate text-[11px] text-muted">
-                    {e.client ?? "non affecté"}
-                  </div>
+                  <div className="truncate text-[11px] text-muted">{e.client ?? 'non affecté'}</div>
                 </td>
                 <td>
-                  <Pill tone={e.closedAt ? "muted" : "crit"}>
-                    {SERVICE[e.service] ?? e.service}
-                  </Pill>
+                  <Pill tone={e.closedAt ? 'muted' : 'crit'}>{SERVICE[e.service] ?? e.service}</Pill>
                 </td>
                 <td className="min-w-[220px] whitespace-normal">
                   {motif(e)}
+                  {e.detail && <div className="whitespace-pre-line text-[11px] text-text/75">{e.detail}</div>}
                   <div className="text-[11px] text-muted">
                     État remonté : {e.state}
-                    {e.context.length > 0 && <> · {e.context.join(" · ")}</>}
+                    {e.context.length > 0 && <> · {e.context.join(' · ')}</>}
                   </div>
                 </td>
                 <td className="whitespace-nowrap text-xs">
                   {e.closedAt ? (
                     <span className="text-muted">{dateTime(e.closedAt)}</span>
                   ) : (
-                    <span className="font-semibold text-crit">
-                      toujours arrêté{e.acked ? " (pris en charge)" : ""}
-                    </span>
+                    <span className="font-semibold text-crit">toujours arrêté{e.acked ? ' (pris en charge)' : ''}</span>
                   )}
                 </td>
-                <td className="text-right tabular-nums">
-                  {duration(e.minutes)}
-                </td>
+                <td className="text-right tabular-nums">{duration(e.minutes)}</td>
               </tr>
             ))}
           </tbody>
         </table>
         {data && rows.length === 0 && (
           <p className="py-12 text-center text-muted">
-            {q
-              ? `Aucun arrêt ne correspond à « ${q} ».`
-              : `Aucun arrêt d'Apache, EzGED ou MySQL sur ${days} jours.`}
+            {q ? `Aucun arrêt ne correspond à « ${q} ».` : `Aucun arrêt d'Apache, EzGED ou MySQL sur ${days} jours.`}
           </p>
         )}
       </div>
       <p className="text-xs text-muted">
-        Le motif est déduit des alertes ouvertes dans la demi-heure précédant
-        l'arrêt (redémarrage du serveur, écran bleu, disque plein, erreur
-        MariaDB…) ; à défaut, c'est l'état remonté par Windows. Historique
-        conservé 180 jours.
+        Le motif est déduit des alertes ouvertes dans la demi-heure précédant l'arrêt (redémarrage du serveur, écran bleu, disque plein,
+        erreur MariaDB…) ; à défaut, c'est l'état remonté par Windows. Historique conservé 180 jours.
       </p>
     </div>
   );

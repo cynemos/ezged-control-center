@@ -15,7 +15,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '0.4.2'
+$AgentVersion = '0.4.3'
 $BaseDir = Split-Path -Parent $ConfigPath
 $LogFile = Join-Path $BaseDir 'agent.log'
 $StateFile = Join-Path $BaseDir 'state.json'
@@ -359,6 +359,98 @@ function Get-EventHealth {
     ntfsErrors = $kinds.ntfs
     last      = $last
   }
+}
+
+# Cause reelle des arrets d'Apache, EzGED et MySQL, lue dans les journaux Windows (24 h, 30 plus recents) :
+#   Systeme, Service Control Manager : 7031/7034 arret brutal, 7023/7024 arret sur erreur,
+#     7000/7001/7009/7011/7022 echec du demarrage, 7036 arrete/demarre, 7040 type de demarrage modifie ;
+#   Systeme : User32 1074 redemarrage ou arret demande (par qui, pourquoi), EventLog 6008 arret inattendu ;
+#   Application : Application Error 1000 / Application Hang 1002 sur l'executable du service,
+#     erreurs ecrites par le service lui-meme (source MySQL, MariaDB, Apache...).
+function Get-ServiceEvents {
+  $since = (Get-Date).AddHours(-24)
+  # Nom du service, nom affiche et executable, pour reconnaitre le service dans chaque evenement.
+  $known = @($Services | ForEach-Object {
+      $svc = $script:ServiceRows[$_]
+      $exe = $null
+      if ($svc -and $svc.PathName -match '([^\\/"]+\.exe)') { $exe = $Matches[1].ToLower() }
+      [pscustomobject]@{ name = $_; display = if ($svc) { [string]$svc.DisplayName } else { $_ }; exe = $exe }
+    })
+  $byText = {
+    param([string]$Text)
+    if (-not $Text) { return $null }
+    foreach ($k in $known) { if ($Text -eq $k.name -or $Text -eq $k.display) { return $k.name } }
+    return $null
+  }
+  $firstLine = {
+    param($E)
+    $m = [string]$E.Message
+    if (-not $m) { $m = (@($E.Properties | ForEach-Object { [string]$_.Value }) -join ' ') }
+    # Lignes vides et parametres non remplis (%2: %3) ecartes.
+    $lines = @(($m -split "`r?`n") | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -notmatch '^(%\d+[:\s]*)+$' })
+    # Trace Python (service EzGED) : la cause est la derniere ligne, celle de l'exception.
+    $m = if ($m -match 'Traceback' -and $lines.Count -gt 2) { "$($lines[0]) $($lines[-1])" } else { ($lines | Select-Object -First 2) -join ' ' }
+    if ($m.Length -gt 300) { $m = $m.Substring(0, 300) }
+    return $m.Trim()
+  }
+  $out = @()
+
+  $sys = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 7031, 7034, 7023, 7024, 7000, 7001, 7009, 7011, 7022, 7036, 7040, 1074, 6008; StartTime = $since } -MaxEvents 500 -ErrorAction SilentlyContinue)
+  foreach ($e in $sys) {
+    $p = [string]$e.ProviderName
+    $kind = $null; $svcName = $null
+    if ($p -eq 'Service Control Manager') {
+      $param1 = if ($e.Properties.Count) { [string]$e.Properties[0].Value } else { '' }
+      $svcName = & $byText $param1
+      if (-not $svcName) {
+        # 7036 et d'autres portent aussi le nom court du service en binaire (UTF-16).
+        try {
+          $bin = ([xml]$e.ToXml()).Event.EventData.Binary
+          if ($bin) {
+            $bytes = for ($i = 0; $i -lt $bin.Length - 1; $i += 2) { [Convert]::ToByte($bin.Substring($i, 2), 16) }
+            $svcName = & $byText (([Text.Encoding]::Unicode.GetString([byte[]]$bytes)).Trim([char]0))
+          }
+        } catch { }
+      }
+      if (-not $svcName) { continue }
+      switch ($e.Id) {
+        { $_ -in 7031, 7034 } { $kind = 'crash' }
+        { $_ -in 7023, 7024 } { $kind = 'error' }
+        { $_ -in 7000, 7001, 7009, 7011, 7022 } { $kind = 'startFail' }
+        7040 { $kind = 'startType' }
+        7036 {
+          # Etat dans la langue du systeme : arrete / stopped / beendet...
+          $st = if ($e.Properties.Count -gt 1) { [string]$e.Properties[1].Value } else { '' }
+          $kind = if ($st -match 'stop|arr[^ ]*t|beendet|angehalten') { 'stopped' } else { 'started' }
+        }
+      }
+    }
+    elseif ($p -eq 'User32' -and $e.Id -eq 1074) { $kind = 'restart' }
+    elseif ($p -eq 'EventLog' -and $e.Id -eq 6008) { $kind = 'shutdown' }
+    if (-not $kind) { continue }
+    $user = $null
+    try { if ($e.UserId) { $user = $e.UserId.Translate([Security.Principal.NTAccount]).Value } } catch { $user = [string]$e.UserId }
+    $out += [ordered]@{ at = ConvertTo-IsoDate $e.TimeCreated; service = $svcName; kind = $kind; source = $p; id = $e.Id; user = $user; message = (& $firstLine $e) }
+  }
+
+  # Journal Application : plantage de l'executable du service, erreurs ecrites par le service.
+  $app = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 1, 2; StartTime = $since } -MaxEvents 400 -ErrorAction SilentlyContinue)
+  foreach ($e in $app) {
+    $p = [string]$e.ProviderName
+    $kind = $null; $svcName = $null
+    if (($p -eq 'Application Error' -and $e.Id -eq 1000) -or ($p -eq 'Application Hang' -and $e.Id -eq 1002)) {
+      $exe = if ($e.Properties.Count) { ([string]$e.Properties[0].Value).ToLower() } else { '' }
+      $k = $known | Where-Object { $_.exe -and $_.exe -eq $exe } | Select-Object -First 1
+      if ($k) { $svcName = $k.name; $kind = 'appCrash' }
+    }
+    else {
+      $k = $known | Where-Object { $p -eq $_.name -or $p -eq $_.display -or ($_.name -eq 'MySQL' -and $p -match '^(MySQL|MariaDB)') -or ($_.name -like 'Apache*' -and $p -match '^Apache') } | Select-Object -First 1
+      if ($k) { $svcName = $k.name; $kind = 'appError' }
+    }
+    if (-not $kind) { continue }
+    $out += [ordered]@{ at = ConvertTo-IsoDate $e.TimeCreated; service = $svcName; kind = $kind; source = $p; id = $e.Id; user = $null; message = (& $firstLine $e) }
+  }
+  return @($out | Sort-Object { $_.at } -Descending | Select-Object -First 30)
 }
 
 # Sante des disques physiques : prediction de panne SMART (root\wmi) et, a partir de 2012,
@@ -776,9 +868,13 @@ $report = [ordered]@{
   db            = Invoke-Safe 'db' { Get-DbState }
   pendingReboot = Get-Cached 'reboot' 10 { Test-PendingReboot }
   events        = Get-Cached 'events' 15 { Get-EventHealth }
+  # Journaux relus a chaque rapport tant qu'un service surveille ne tourne pas, sinon toutes les 10 min.
+  serviceEvents = $null
   disksHealth   = @(@(Get-Cached 'diskHealth' 60 { Get-DiskHealth }) | Where-Object { $_ })
   logs          = Get-Cached 'logs' 15 { Get-LogErrors }
 }
+$svcDown = @($report.services | Where-Object { $_ -and $_.status -ne 'Running' }).Count -gt 0
+$report.serviceEvents = @(if ($svcDown) { Invoke-Safe 'serviceEvents' { Get-ServiceEvents } @() } else { @(Get-Cached 'serviceEvents' 10 { Get-ServiceEvents }) | Where-Object { $_ } })
 if ($report.backup) { $report.backup.ageHours = Get-AgeHours $report.backup.lastAt }
 if ($report.veeam) { $report.veeam.okAgeHours = Get-AgeHours $report.veeam.lastOkAt }
 if ($null -eq $report.pendingReboot) { $report.pendingReboot = $false }

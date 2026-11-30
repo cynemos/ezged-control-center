@@ -51,6 +51,17 @@ export interface VeeamInfo {
   runningSince?: string | null;
 }
 
+/** Événement des journaux Windows lié à Apache, EzGED ou MySQL (agent 0.4.3). service null = événement système. */
+export interface ServiceEvent {
+  at: string;
+  service: string | null;
+  kind: 'crash' | 'error' | 'startFail' | 'stopped' | 'started' | 'startType' | 'appCrash' | 'appError' | 'restart' | 'shutdown';
+  source: string;
+  id: number;
+  user?: string | null;
+  message: string;
+}
+
 export interface Snapshot {
   agentVersion?: string;
   hostname?: string;
@@ -111,6 +122,8 @@ export interface Snapshot {
     sizeMB?: number;
   };
   pendingReboot?: boolean;
+  /** Journaux Windows des dernières 24 h sur les services surveillés, le plus récent en premier. */
+  serviceEvents?: ServiceEvent[];
 }
 
 export interface Inventory {

@@ -188,6 +188,15 @@ export default function Help() {
               reprise, la durée et le motif. Le motif est déduit des alertes ouvertes dans la demi-heure précédente (redémarrage du serveur,
               écran bleu, disque plein, erreur MariaDB…), à défaut l’état remonté par Windows. Recherche et export CSV pour le suivi client.
             </p>
+            <p className="text-muted">
+              <strong className="text-text">Cause réelle</strong> (agent 0.4.3 et suivants) : l’agent lit les journaux Windows des
+              dernières 24 h pour les trois services. Dans le journal Système : arrêt brutal (7031, 7034), arrêt sur erreur (7023, 7024),
+              échec du démarrage (7000, 7001, 7009, 7011, 7022), arrêt normal (7036), type de démarrage modifié (7040, avec le compte),
+              redémarrage demandé (1074, avec le processus, le compte et la raison), arrêt inattendu (6008). Dans le journal Application :
+              plantage de l’exécutable (1000, 1002) et erreurs écrites par le service (MariaDB, Apache, EzGED : dernière ligne de la trace
+              Python). La cause est jointe à l’alerte, au bandeau, aux e-mails et à l’historique, et le journal complet s’affiche sur la
+              fiche du serveur.
+            </p>
           </Section>
 
           <Section id="deploiement" title="Déployer l’agent">

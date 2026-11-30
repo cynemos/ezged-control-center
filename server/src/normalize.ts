@@ -16,6 +16,7 @@ export function normalizeSnapshot<S extends Snapshot | null | undefined>(snap: S
   s.processes = asArray(s.processes);
   s.apache = asArray(s.apache);
   s.disksHealth = asArray(s.disksHealth);
+  s.serviceEvents = asArray(s.serviceEvents);
   if (s.events) s.events.last = asArray(s.events.last) ?? [];
   if (s.agent) s.agent.errors = asArray(s.agent.errors) ?? [];
   return snap;

@@ -77,6 +77,8 @@ Seuils dans `server/src/alerts.ts`. Notifications par webhook, Telegram et e-mai
 
 **Historique des arrêts.** L'onglet « Arrêts GED » de la page Alertes liste les arrêts d'Apache, EzGED et MySQL sur 7, 30, 90 ou 180 jours : récapitulatif par serveur (nombre d'arrêts, durée cumulée d'indisponibilité, services arrêtés ensemble comptés une fois), puis chaque arrêt avec date, reprise, durée et motif. Le motif est déduit des alertes ouvertes dans les 30 minutes précédentes (agent muet, arrêt inattendu, écran bleu, disque plein, erreur MariaDB), sinon l'état du service (arrêté, démarrage bloqué...). Recherche et export CSV.
 
+**Cause réelle des arrêts (agent 0.4.3).** L'agent lit les journaux Windows des dernières 24 h pour Apache, EzGED et MySQL : Service Control Manager (7031/7034 arrêt brutal, 7023/7024 arrêt sur erreur, 7000/7001/7009/7011/7022 échec du démarrage, 7036 arrêté/démarré, 7040 type de démarrage modifié), User32 1074 (redémarrage demandé : processus, compte, raison), EventLog 6008, et dans le journal Application les plantages de l'exécutable (1000/1002) et les erreurs écrites par le service (MariaDB, Apache, trace Python d'EzGED). Journaux relus à chaque rapport tant qu'un service est arrêté, sinon toutes les 10 min. La console en déduit la cause (événement le plus récent du service, erreur juste avant, redémarrage du serveur dans la demi-heure), l'enregistre avec l'alerte et l'affiche dans le bandeau, les notifications, l'historique et la fiche serveur (« Journal des services »).
+
 ## Développement (Windows, sans Docker)
 
 ```powershell

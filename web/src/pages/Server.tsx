@@ -6,6 +6,32 @@ import { Button, Card, Gauge, HealthLights, Kv, Pill, Ring, STATUS_HEX, Segmente
 import { ago, bytes, dateTime, hours } from '../format';
 import { usePoll } from '../hooks';
 
+// Événements des journaux Windows remontés par l'agent 0.4.3 pour les services surveillés.
+const EVENT_LABEL: Record<string, string> = {
+  crash: 'Arrêt brutal',
+  error: 'Arrêt sur erreur',
+  startFail: 'Échec du démarrage',
+  stopped: 'Arrêté',
+  started: 'Démarré',
+  startType: 'Type de démarrage modifié',
+  appCrash: "Plantage de l'exécutable",
+  appError: 'Erreur du service',
+  restart: 'Redémarrage ou arrêt demandé',
+  shutdown: 'Arrêt inattendu du serveur',
+};
+const EVENT_TONE: Record<string, 'ok' | 'warn' | 'crit' | 'muted'> = {
+  crash: 'crit',
+  error: 'crit',
+  startFail: 'crit',
+  appCrash: 'crit',
+  shutdown: 'crit',
+  appError: 'warn',
+  stopped: 'warn',
+  startType: 'warn',
+  restart: 'warn',
+  started: 'ok',
+};
+
 interface Detail extends ServerSummary {
   notes: string | null;
   enrolledAt: string;
@@ -109,7 +135,10 @@ export default function Server() {
               .map((a) => (
                 <li key={a.id} className="flex items-center gap-3 rounded-lg bg-black/20 px-3 py-2 text-sm">
                   <Pill tone={a.severity === 'critical' ? 'crit' : 'warn'}>{a.severity === 'critical' ? 'Critique' : 'Alerte'}</Pill>
-                  <span>{a.message}</span>
+                  <span>
+                    {a.message}
+                    {a.detail && <span className="mt-0.5 block whitespace-pre-line text-xs text-muted">{a.detail}</span>}
+                  </span>
                   <span className="ml-auto shrink-0 text-xs text-muted">{ago(a.opened_at)}</span>
                 </li>
               ))}
