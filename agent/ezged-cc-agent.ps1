@@ -15,7 +15,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '0.4.4'
+$AgentVersion = '0.4.5'
 $BaseDir = Split-Path -Parent $ConfigPath
 $LogFile = Join-Path $BaseDir 'agent.log'
 $StateFile = Join-Path $BaseDir 'state.json'
@@ -781,13 +781,23 @@ function Get-WindowsUpdateState {
   }
 }
 
-# Version EzGED (3.5, 4.2...) : revision.txt ne donne que la revision. Les fichiers Python compiles
-# gardent le chemin de compilation (usr\local\4.2\ezged\...) : la plus haute version trouvee dans bin et lib
+# Version EzGED (3.5, 4.2...) : revision.txt ne donne que la revision. Lue dans le pied de page de l'interface,
+# sinon dans le chemin de compilation garde par les fichiers Python (usr\local\4.2\ezged\...) : la plus haute version de bin et lib
 # est la version installee (des fichiers inchanges d'une version precedente peuvent rester).
 function Get-EzgedVersion {
   $base = Join-Path $Root 'usr\local\nchp\ezged'
-  $files = @('bin', 'lib') | ForEach-Object { Get-ChildItem (Join-Path $base $_) -Filter '*.pyc' -File -ErrorAction SilentlyContinue }
   $latin1 = [Text.Encoding]::GetEncoding(28591)
+  # 1. Pied de page de l'interface ("EzGED 3.5.26693 : Licence accordee a ...") : version ecrite en dur
+  #    dans www\apps\user\user.js, en 3.x comme en 4.x.
+  $js = Join-Path $base 'www\apps\user\user.js'
+  if ((Test-Path $js) -and (Get-Item $js).Length -lt 20MB) {
+    $text = $latin1.GetString([IO.File]::ReadAllBytes($js))
+    $m = [regex]::Match($text, 'EzGED (\d+\.\d+)\.[^<]{0,160}?Licence')
+    if (-not $m.Success) { $m = [regex]::Match($text, 'EzGED (\d+\.\d+)\.\s*[''"]\s*\+') }
+    if ($m.Success) { return $m.Groups[1].Value }
+  }
+  # 2. A defaut, chemin de compilation des fichiers Python (4.x).
+  $files = @('bin', 'lib') | ForEach-Object { Get-ChildItem (Join-Path $base $_) -Filter '*.pyc' -File -ErrorAction SilentlyContinue }
   $best = $null
   foreach ($f in ($files | Select-Object -First 400)) {
     if ($f.Length -gt 5MB) { continue }

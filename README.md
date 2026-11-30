@@ -38,7 +38,7 @@ Chaque minute :
 - compteurs MariaDB si un compte de supervision est configuré.
 
 Toutes les heures (inventaire) :
-- Windows (édition, build), version EzGED (v3.5, v4.2… lue dans le chemin de compilation des fichiers Python `usr\local\nchp\ezged\{bin,lib}\*.pyc`, agent 0.4.4) et sa révision (`revision.txt`), Apache, PHP, MariaDB ;
+- Windows (édition, build), version EzGED (v3.5, v4.2… lue dans le pied de page de l'interface, `www\apps\user\user.js`, à défaut dans le chemin de compilation des fichiers Python `usr\local\nchp\ezged\{bin,lib}\*.pyc` ; agent 0.4.5) et sa révision (`revision.txt`), Apache, PHP, MariaDB ;
 - dépôt EzGED, nom et taille de la base ;
 - mises à jour Windows en attente, dernier correctif installé ;
 - certificats SSL déclarés dans la configuration Apache ;
