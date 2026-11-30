@@ -191,7 +191,7 @@ export default function Server() {
           <ul className="space-y-1.5 text-sm">
             {(snap.services ?? []).map((sv: any) => (
               <li key={sv.name} className="flex items-center justify-between">
-                <span>{sv.name}</span>
+                <span>{sv.service ?? sv.name}</span>
                 <Pill tone={sv.status === 'Running' ? 'ok' : 'crit'}>{sv.status}</Pill>
               </li>
             ))}

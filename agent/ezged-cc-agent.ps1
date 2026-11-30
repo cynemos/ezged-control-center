@@ -15,7 +15,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '0.4.5'
+$AgentVersion = '0.4.6'
 $BaseDir = Split-Path -Parent $ConfigPath
 $LogFile = Join-Path $BaseDir 'agent.log'
 $StateFile = Join-Path $BaseDir 'state.json'
@@ -82,7 +82,32 @@ $BackupDirs = if ($cfg.backupDir) { @($cfg.backupDir) } else {
 # Files de traitement : spoolDir impose, sinon [dirs] spooldir de instance.conf, sinon chemin standard.
 $SpoolDir = $cfg.spoolDir
 $Queues = if ($cfg.queues) { @($cfg.queues) } else { @('enqueued', 'wait', 'ocr', 'convd', 'pdf2txt', 'ps2pdf') }
-$ApacheRoot = Join-Path $Root 'Apache24'
+# Nom reel de chaque service surveille : EzGED 3.x installe Apache 2.2 (service "Apache2.2" ou "Apache2",
+# dossier Apache22). Le service Apache est alors cherche par son executable httpd.exe, de preference sous $Root,
+# et remonte sous le nom logique "Apache2.4" (champ service = nom reel) pour garder une seule regle cote console.
+$script:ServiceReal = @{}
+foreach ($n in $Services) { $script:ServiceReal[$n] = $n }
+$ApacheRoot = $null
+$apacheLogical = @($Services | Where-Object { $_ -like 'Apache*' })[0]
+if ($apacheLogical) {
+  $svcA = Invoke-Safe 'apache-service' {
+    $exact = Get-CimInstance Win32_Service -Filter "Name='$apacheLogical'" -ErrorAction SilentlyContinue
+    if ($exact) { $exact } else {
+      $cands = @(Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'Apache*' -or $_.PathName -match 'httpd\.exe' })
+      $under = @($cands | Where-Object { $_.PathName -and $_.PathName.Replace('"', '') -like "$Root\*" })
+      if ($under.Count) { $under[0] } elseif ($cands.Count) { $cands[0] } else { $null }
+    }
+  }
+  if ($svcA) {
+    $script:ServiceReal[$apacheLogical] = [string]$svcA.Name
+    if ($svcA.PathName -match '^\s*"?([^"]+?)\\bin\\httpd\.exe') { $ApacheRoot = $Matches[1] }
+  }
+}
+if (-not $ApacheRoot -or -not (Test-Path (Join-Path $ApacheRoot 'bin\httpd.exe'))) {
+  $ApacheRoot = @('Apache24', 'Apache22', 'Apache2', 'Apache') | ForEach-Object { Join-Path $Root $_ } |
+    Where-Object { Test-Path (Join-Path $_ 'bin\httpd.exe') } | Select-Object -First 1
+  if (-not $ApacheRoot) { $ApacheRoot = Join-Path $Root 'Apache24' }
+}
 $EzgedConf = Join-Path $Root 'etc\nchp\ezged\instance.conf'
 
 $state = @{ lastInventory = $null; inventoryIntervalMin = 60; cache = @{}; cpuTimes = @{} }
@@ -145,10 +170,13 @@ $script:ServiceRows = @{}
 function Get-ServiceStates {
   return @($Services | ForEach-Object {
       $name = $_
-      $svc = Get-CimInstance Win32_Service -Filter "Name='$($name.Replace("'", "''"))'" -ErrorAction SilentlyContinue
+      $real = $script:ServiceReal[$name]
+      $svc = Get-CimInstance Win32_Service -Filter "Name='$($real.Replace("'", "''"))'" -ErrorAction SilentlyContinue
       if ($svc) {
         $script:ServiceRows[$name] = $svc
-        [ordered]@{ name = $name; status = ($svc.State -replace ' ', ''); startType = $svc.StartMode }
+        $row = [ordered]@{ name = $name; status = ($svc.State -replace ' ', ''); startType = $svc.StartMode }
+        if ($real -ne $name) { $row.service = $real }
+        $row
       } else { [ordered]@{ name = $name; status = 'NotFound' } }
     })
 }
@@ -374,12 +402,12 @@ function Get-ServiceEvents {
       $svc = $script:ServiceRows[$_]
       $exe = $null
       if ($svc -and $svc.PathName -match '([^\\/"]+\.exe)') { $exe = $Matches[1].ToLower() }
-      [pscustomobject]@{ name = $_; display = if ($svc) { [string]$svc.DisplayName } else { $_ }; exe = $exe }
+      [pscustomobject]@{ name = $_; real = $script:ServiceReal[$_]; display = if ($svc) { [string]$svc.DisplayName } else { $_ }; exe = $exe }
     })
   $byText = {
     param([string]$Text)
     if (-not $Text) { return $null }
-    foreach ($k in $known) { if ($Text -eq $k.name -or $Text -eq $k.display) { return $k.name } }
+    foreach ($k in $known) { if ($Text -eq $k.name -or $Text -eq $k.real -or $Text -eq $k.display) { return $k.name } }
     return $null
   }
   $firstLine = {
@@ -448,7 +476,10 @@ function Get-ServiceEvents {
       if ($k) { $svcName = $k.name; $kind = 'appError' }
     }
     if (-not $kind) { continue }
-    $out += [ordered]@{ at = ConvertTo-IsoDate $e.TimeCreated; service = $svcName; kind = $kind; source = $p; id = $e.Id; user = $null; message = (& $firstLine $e) }
+    $msg = & $firstLine $e
+    # Avertissement de demarrage d'Apache sans consequence (ServerName absent), ecrit en erreur a chaque demarrage.
+    if ($kind -eq 'appError' -and $msg -match "Could not reliably determine the server's fully qualified domain name|AH00558") { continue }
+    $out += [ordered]@{ at = ConvertTo-IsoDate $e.TimeCreated; service = $svcName; kind = $kind; source = $p; id = $e.Id; user = $null; message = $msg }
   }
   return @($out | Sort-Object { $_.at } -Descending | Select-Object -First 30)
 }
@@ -981,8 +1012,8 @@ function Invoke-Exe([string]$Exe, [string]$Arguments) {
 }
 
 function Restart-Apache {
-  $name = @($Services | Where-Object { $_ -like 'Apache*' })[0]
-  if (-not $name) { $name = 'Apache2.4' }
+  $logical = @($Services | Where-Object { $_ -like 'Apache*' })[0]
+  $name = if ($logical) { $script:ServiceReal[$logical] } else { 'Apache2.4' }
   Restart-Service -Name $name -Force
   $svc = Get-Service -Name $name
   $svc.WaitForStatus('Running', [TimeSpan]::FromSeconds(60))

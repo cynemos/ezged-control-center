@@ -23,7 +23,7 @@ L'agent se connecte uniquement **en sortie** (HTTPS). Aucun port à ouvrir chez 
 
 Chaque minute :
 - CPU, RAM, disques, durée depuis le démarrage ;
-- services `Apache2.4`, `EzGED`, `MySQL` et leurs processus (CPU, mémoire, handles, threads, date de démarrage) ;
+- services `Apache2.4` (sur EzGED 3.x, le service Apache 2.2 est retrouvé par son `httpd.exe`, dossier Apache compris ; agent 0.4.6), `EzGED`, `MySQL` et leurs processus (CPU, mémoire, handles, threads, date de démarrage) ;
 - réponse du démon EzGED interne (port lu dans `instance.conf`, 8080 par défaut, relayé par Apache) ;
 - accès web Apache, testé en local sur chaque port `Listen` de sa configuration (80 ou 8000, 443 ou 4430 en SSL, certificat non vérifié) ;
 - si configurée, réponse de l'URL publique ;

@@ -12,6 +12,8 @@ export interface ServiceInfo {
   name: string;
   status: string; // Running, Stopped, NotFound...
   startType?: string;
+  /** Nom réel du service quand il diffère du nom logique (Apache2.2 d'EzGED 3.x remonté en Apache2.4, agent 0.4.6). */
+  service?: string;
 }
 
 export interface QueueInfo {

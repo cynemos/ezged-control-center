@@ -172,7 +172,7 @@ export default function Help() {
               </table>
             </div>
             <p className="text-muted">
-              Les services Apache2.4, EzGED et MySQL arrêtés déclenchent une alerte critique. Une alerte s’ouvre au premier dépassement et
+              Les services Apache2.4 (Apache 2.2 sur EzGED 3.x, agent 0.4.6), EzGED et MySQL arrêtés déclenchent une alerte critique. Une alerte s’ouvre au premier dépassement et
               se ferme d’elle-même quand la mesure revient à la normale.
             </p>
             <p className="text-muted">

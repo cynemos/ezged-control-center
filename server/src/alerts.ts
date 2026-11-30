@@ -83,7 +83,7 @@ export function evaluate(snap: Snapshot, inv: Inventory | null, recentCpu: numbe
       out.push({
         rule: `service:${s.name}`,
         severity: 'critical',
-        message: `Service ${s.name} : ${s.status}`,
+        message: `Service ${s.service ?? s.name} : ${s.status}`,
         detail: serviceCause(s.name, snap.serviceEvents),
       });
   }

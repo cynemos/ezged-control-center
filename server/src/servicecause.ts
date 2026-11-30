@@ -30,8 +30,13 @@ const ms = (iso: string) => new Date(iso).getTime();
  * de l'exécutable juste avant (10 min) et par un redémarrage du serveur dans la demi-heure précédente.
  * null si l'agent ne remonte pas les journaux (avant 0.4.3) ou n'a rien trouvé.
  */
+/** Avertissement écrit en erreur par Apache à chaque démarrage (ServerName absent) : sans conséquence, jamais une cause. */
+const BENIGN = /Could not reliably determine the server's fully qualified domain name|AH00558/;
+
 export function serviceCause(service: string, events: ServiceEvent[] | undefined): string | null {
-  const evs = (events ?? []).slice().sort((a, b) => ms(b.at) - ms(a.at));
+  const evs = (events ?? [])
+    .filter((e) => !(e.kind === 'appError' && BENIGN.test(e.message ?? '')))
+    .sort((a, b) => ms(b.at) - ms(a.at));
   const main = evs.find((e) => e.service === service && e.kind !== 'started');
   const system = evs.find((e) => !e.service && (!main || (ms(e.at) <= ms(main.at) + 60_000 && ms(main.at) - ms(e.at) <= 30 * 60_000)));
   if (!main) return system ? describe(system) : null;
