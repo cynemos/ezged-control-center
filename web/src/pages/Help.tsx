@@ -182,6 +182,12 @@ export default function Help() {
               e-mail ou webhook portent l’objet « GED HORS SERVICE », avec un rappel toutes les heures tant que le service reste arrêté.
               « Je m’en occupe » acquitte l’alerte et coupe les rappels ; le bandeau reste jusqu’au redémarrage du service.
             </p>
+            <p className="text-muted">
+              L’onglet <strong className="text-text">Arrêts GED</strong> de la page Alertes retrace ces arrêts sur 7 à 180 jours : par
+              serveur, le nombre d’arrêts et la durée cumulée d’indisponibilité de la GED ; puis chaque arrêt avec le service, la date, la
+              reprise, la durée et le motif. Le motif est déduit des alertes ouvertes dans la demi-heure précédente (redémarrage du serveur,
+              écran bleu, disque plein, erreur MariaDB…), à défaut l’état remonté par Windows. Recherche et export CSV pour le suivi client.
+            </p>
           </Section>
 
           <Section id="deploiement" title="Déployer l’agent">

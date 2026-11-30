@@ -368,3 +368,65 @@ export async function remindGedOutages(db: Db, log: Log) {
     );
   }
 }
+
+/** Alertes ouvertes autour d'un arrêt de service GED, qui en donnent souvent la cause. */
+const CONTEXT_RULES = ['offline', 'event:shutdown', 'event:bugcheck', 'event:disk', 'event:ntfs', 'diskfull', 'db', 'log:mariadb', 'mem'];
+
+export interface OutageEvent {
+  id: number;
+  serverId: string;
+  server: string;
+  client: string | null;
+  service: string;
+  state: string;
+  openedAt: string;
+  closedAt: string | null;
+  minutes: number;
+  acked: boolean;
+  context: string[];
+}
+
+/** Historique des arrêts d'Apache, EzGED ou MySQL sur la période, le plus récent en premier. */
+export async function gedOutageHistory(db: Db, days: number): Promise<OutageEvent[]> {
+  const rows = await db.query<{
+    id: number;
+    server_id: string;
+    server: string;
+    client: string | null;
+    rule: string;
+    message: string;
+    opened_at: Date;
+    closed_at: Date | null;
+    acked: boolean;
+    context: string[] | null;
+  }>(
+    `SELECT a.id, a.server_id, COALESCE(s.display_name, s.hostname) AS server, c.name AS client,
+            a.rule, a.message, a.opened_at, a.closed_at, a.acked,
+            (SELECT array_agg(DISTINCT x.message) FROM alerts x
+              WHERE x.server_id = a.server_id AND x.id <> a.id
+                AND (x.rule = ANY($3::text[]) OR x.rule LIKE 'disk:%')
+                AND x.opened_at BETWEEN a.opened_at - interval '30 minutes' AND a.opened_at + interval '10 minutes') AS context
+       FROM alerts a JOIN servers s ON s.id = a.server_id LEFT JOIN clients c ON c.id = s.client_id
+      WHERE a.rule = ANY($1::text[]) AND COALESCE(a.closed_at, now()) > now() - ($2 || ' days')::interval
+      ORDER BY a.opened_at DESC
+      LIMIT 2000`,
+    [GED_RULES, String(days), CONTEXT_RULES],
+  );
+  return rows.map((r) => {
+    const opened = new Date(r.opened_at);
+    const closed = r.closed_at ? new Date(r.closed_at) : null;
+    return {
+      id: r.id,
+      serverId: r.server_id,
+      server: r.server,
+      client: r.client,
+      service: r.rule.slice('service:'.length),
+      state: r.message.replace(/^.*?:\s*/, ''),
+      openedAt: opened.toISOString(),
+      closedAt: closed?.toISOString() ?? null,
+      minutes: Math.max(0, Math.round(((closed ?? new Date()).getTime() - opened.getTime()) / 60_000)),
+      acked: r.acked,
+      context: r.context ?? [],
+    };
+  });
+}

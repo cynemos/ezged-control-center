@@ -75,6 +75,8 @@ Seuils dans `server/src/alerts.ts`. Notifications par webhook, Telegram et e-mai
 
 **GED hors service.** Apache, EzGED ou MySQL arrêté rend la GED inutilisable. La console affiche alors un bandeau rouge en haut de toutes les pages (serveur, service, durée), préfixe l'onglet du navigateur par « ⛔ GED HS (n) » et peut envoyer une notification de bureau (à activer depuis le bandeau). Les notifications portent l'objet « GED HORS SERVICE », puis « RAPPEL » toutes les heures tant que l'alerte n'est ni résolue ni acquittée (« Je m'en occupe » dans le bandeau). Sans e-mail ni webhook configuré, le bandeau le signale.
 
+**Historique des arrêts.** L'onglet « Arrêts GED » de la page Alertes liste les arrêts d'Apache, EzGED et MySQL sur 7, 30, 90 ou 180 jours : récapitulatif par serveur (nombre d'arrêts, durée cumulée d'indisponibilité, services arrêtés ensemble comptés une fois), puis chaque arrêt avec date, reprise, durée et motif. Le motif est déduit des alertes ouvertes dans les 30 minutes précédentes (agent muet, arrêt inattendu, écran bleu, disque plein, erreur MariaDB), sinon l'état du service (arrêté, démarrage bloqué...). Recherche et export CSV.
+
 ## Développement (Windows, sans Docker)
 
 ```powershell
