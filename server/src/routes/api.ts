@@ -12,6 +12,8 @@ import { osSupport } from '../oslife.js';
 import { consoleVersion, startedAt } from '../version.js';
 import { agentScript } from './agent.js';
 import { sslRoutes } from './ssl.js';
+import { settingsRoutes } from './settings.js';
+import { mailSettings } from '../settings.js';
 import type { Inventory, Snapshot } from '../types.js';
 
 interface ServerRow {
@@ -180,6 +182,7 @@ export function apiRoutes(app: FastifyInstance, db: Db) {
   app.register(async (priv) => {
     priv.addHook('preHandler', requireUser);
     sslRoutes(priv, db);
+    settingsRoutes(priv, db);
 
     priv.get('/api/me', async () => ({ user: config.adminUser, version: consoleVersion.version }));
 
@@ -198,7 +201,7 @@ export function apiRoutes(app: FastifyInstance, db: Db) {
         teamviewer: Boolean(config.teamviewerApiToken),
         agentAutoUpdate: config.agentAutoUpdate,
         notifications: notifyChannels(),
-        intervention: { to: config.interventionEmailTo, cc: config.interventionEmailCc },
+        intervention: { to: mailSettings().interventionTo, cc: mailSettings().interventionCc },
         servers: counts?.servers ?? 0,
         clients: counts?.clients ?? 0,
       };

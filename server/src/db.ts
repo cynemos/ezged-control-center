@@ -127,6 +127,13 @@ CREATE TABLE IF NOT EXISTS ssl_jobs (
   updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (bundle_id, server_id)
 );
+
+-- Paramètres modifiables depuis la console (page Paramètres) ; priment sur le .env.
+CREATE TABLE IF NOT EXISTS settings (
+  key        TEXT PRIMARY KEY,
+  value      TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 `;
 
 export async function openDb(): Promise<Db> {

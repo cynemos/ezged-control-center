@@ -94,7 +94,7 @@ export default function Help() {
                 .
               </li>
               <li>
-                Surveiller le Parc et les Alertes ; les notifications partent par e-mail ou webhook si la console est configurée pour.
+                Surveiller le Parc et les Alertes ; les notifications partent par e-mail (serveur SMTP et destinataires dans la page Paramètres, avec envoi de test) ou webhook.
               </li>
             </ol>
           </Section>
@@ -105,8 +105,7 @@ export default function Help() {
               <dd className="text-muted">
                 Vue d’ensemble : santé globale, tuiles ou tableau, filtres par état et par client, mode plein écran pour un mur de
                 supervision. En vue tableau, le bouton « Intervention » de chaque ligne ouvre dans Outlook sur le web un mail
-                de demande d’intervention (objet avec le nom du client, problèmes détectés dans le corps) ; destinataires dans{' '}
-                <code>INTERVENTION_EMAIL_TO</code> et <code>INTERVENTION_EMAIL_CC</code>.
+                de demande d’intervention (objet avec le nom du client, problèmes détectés dans le corps) ; destinataires dans la page Paramètres.
               </dd>
               <dt className="font-medium">Fiche serveur</dt>
               <dd className="text-muted">

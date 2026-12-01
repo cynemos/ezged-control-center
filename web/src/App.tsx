@@ -10,6 +10,7 @@ import Fleet from './pages/Fleet';
 import Help from './pages/Help';
 import Login from './pages/Login';
 import Server from './pages/Server';
+import Settings from './pages/Settings';
 import ToDeploy, { ToDeployCount } from './pages/ToDeploy';
 import Ssl from './pages/Ssl';
 import Versions from './pages/Versions';
@@ -112,6 +113,12 @@ export default function App() {
               En direct
             </span>
             <NavLink
+              to="/parametres"
+              className={({ isActive }) => `text-sm transition hover:text-text ${isActive ? 'text-text' : 'text-muted'}`}
+            >
+              Paramètres
+            </NavLink>
+            <NavLink
               to="/aide"
               className={({ isActive }) => `text-sm transition hover:text-text ${isActive ? 'text-text' : 'text-muted'}`}
               title="Aide"
@@ -135,6 +142,7 @@ export default function App() {
           <Route path="/a-deployer" element={<ToDeploy />} />
           <Route path="/certificat" element={<Ssl />} />
           <Route path="/ajouter" element={<Enroll />} />
+          <Route path="/parametres" element={<Settings />} />
           <Route path="/aide" element={<Help />} />
           <Route path="/a-propos" element={<About />} />
           <Route path="*" element={<p className="text-muted">Page introuvable.</p>} />
