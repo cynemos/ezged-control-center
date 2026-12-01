@@ -196,6 +196,7 @@ export function apiRoutes(app: FastifyInstance, db: Db) {
         teamviewer: Boolean(config.teamviewerApiToken),
         agentAutoUpdate: config.agentAutoUpdate,
         notifications: notifyChannels(),
+        intervention: { to: config.interventionEmailTo, cc: config.interventionEmailCc },
         servers: counts?.servers ?? 0,
         clients: counts?.clients ?? 0,
       };

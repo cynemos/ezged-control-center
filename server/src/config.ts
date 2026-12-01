@@ -69,6 +69,10 @@ export const config = {
   smtpPassword: env.SMTP_PASSWORD ?? '',
   smtpFrom: env.SMTP_FROM ?? '',
   alertEmailTo: env.ALERT_EMAIL_TO ?? '',
+
+  // Bouton « Demande d'intervention » de la page Parc : destinataires du mail préparé (virgules entre adresses).
+  interventionEmailTo: env.INTERVENTION_EMAIL_TO ?? '',
+  interventionEmailCc: env.INTERVENTION_EMAIL_CC ?? '',
 };
 
 export function assertConfig(): void {

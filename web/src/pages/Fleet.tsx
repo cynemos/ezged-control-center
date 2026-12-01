@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { ServerSummary, Status } from '../api';
 import { Donut, Gauge, HealthLights, HealthSummary, Pill, Ring, STATUS_HEX, STATUS_LABEL, Segmented, StatusBadge } from '../components/ui';
+import { InterventionButton } from '../components/InterventionMail';
 import { ago, hours } from '../format';
 import { usePoll } from '../hooks';
 
@@ -321,6 +322,7 @@ export default function Fleet() {
                 <th>EzGED</th>
                 <th>Alertes</th>
                 <th>Contact</th>
+                <th></th>
               </tr>
             </thead>
             <tbody>
@@ -368,6 +370,9 @@ export default function Fleet() {
                     </span>
                   </td>
                   <td className="text-xs text-muted">{ago(s.lastSeen)}</td>
+                  <td>
+                    <InterventionButton server={s} />
+                  </td>
                 </tr>
               ))}
             </tbody>
