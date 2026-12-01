@@ -71,6 +71,24 @@ export interface ServerSummary {
   uptimeHours: number | null;
   /** Jours avant disque plein selon la tendance des 7 derniers jours (null : stable ou historique insuffisant). */
   diskFullDays: number | null;
+  /** Matériel : fabricant, modèle, âge estimé (année de sortie du modèle, à défaut date du BIOS). */
+  hardware: HardwareInfo | null;
+}
+
+export interface HardwareInfo {
+  vendor: string;
+  model: string;
+  virtual: boolean;
+  year: number | null;
+  yearSource: 'modèle' | 'processeur' | 'BIOS' | null;
+  ageYears: number | null;
+  serial: string | null;
+  biosVersion: string | null;
+  biosDate: string | null;
+  cpuName: string | null;
+  cores: number | null;
+  sockets: number | null;
+  memGB: number | null;
 }
 
 export type LightState = 'ok' | 'warning' | 'critical' | 'na';

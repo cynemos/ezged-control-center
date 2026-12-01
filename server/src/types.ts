@@ -147,7 +147,18 @@ export interface Inventory {
   apacheSites?: { port: number | null; ssl: boolean; serverName: string | null; aliases: string[]; redirects: string[]; main?: boolean }[];
   // Fichiers de configuration Apache lus par l'agent (0.4.2), Include compris.
   apacheConf?: string[];
-  hardware?: { model?: string; cpuName?: string; cores?: number };
+  // manufacturer, sockets, memGB, serial, biosVersion, biosDate : agent 0.4.8.
+  hardware?: {
+    model?: string;
+    cpuName?: string;
+    cores?: number;
+    manufacturer?: string;
+    sockets?: number;
+    memGB?: number;
+    serial?: string;
+    biosVersion?: string;
+    biosDate?: string;
+  };
 }
 
 export interface AgentReport extends Snapshot {

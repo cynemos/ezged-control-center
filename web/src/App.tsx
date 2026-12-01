@@ -7,6 +7,7 @@ import About from './pages/About';
 import Alerts from './pages/Alerts';
 import Enroll from './pages/Enroll';
 import Fleet from './pages/Fleet';
+import Hardware from './pages/Hardware';
 import Help from './pages/Help';
 import Login from './pages/Login';
 import Server from './pages/Server';
@@ -18,6 +19,7 @@ import Versions from './pages/Versions';
 const NAV = [
   ['/', 'Parc'],
   ['/versions', 'Versions'],
+  ['/materiel', 'Matériel'],
   ['/alertes', 'Alertes'],
   ['/a-deployer', 'Agents à déployer'],
   ['/certificat', 'Certificat SSL'],
@@ -138,6 +140,7 @@ export default function App() {
           <Route path="/" element={<Fleet />} />
           <Route path="/serveurs/:id" element={<Server />} />
           <Route path="/versions" element={<Versions />} />
+          <Route path="/materiel" element={<Hardware />} />
           <Route path="/alertes" element={<Alerts />} />
           <Route path="/a-deployer" element={<ToDeploy />} />
           <Route path="/certificat" element={<Ssl />} />

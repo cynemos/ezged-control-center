@@ -11,6 +11,7 @@ import { notifyChannels } from '../notify.js';
 import { osSupport } from '../oslife.js';
 import { consoleVersion, startedAt } from '../version.js';
 import { agentScript } from './agent.js';
+import { hardwareInfo } from '../hardware.js';
 import { sslRoutes } from './ssl.js';
 import { settingsRoutes } from './settings.js';
 import { mailSettings } from '../settings.js';
@@ -138,6 +139,8 @@ function summary(r: ServerRow) {
     veeamAgeHours: r.snapshot?.veeam?.okAgeHours ?? null,
     uptimeHours: m.uptimeHours ?? null,
     diskFullDays: r.disk_full_days === null ? null : Math.round(r.disk_full_days),
+    // Fabricant, modèle et âge estimé (page Matériel).
+    hardware: hardwareInfo(r.inventory),
     rustdeskId: r.rustdesk_id,
     teamviewerId: r.snapshot?.teamviewerId ? String(r.snapshot.teamviewerId).replace(/\D/g, '').slice(0, 15) || null : null,
     agentVersion: r.agent_version,

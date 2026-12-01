@@ -107,6 +107,12 @@ export default function Help() {
                 supervision. En vue tableau, le bouton « Intervention » de chaque ligne ouvre dans Outlook sur le web un mail
                 de demande d’intervention (objet avec le nom du client, problèmes détectés dans le corps) ; destinataires dans la page Paramètres.
               </dd>
+              <dt className="font-medium">Matériel</dt>
+              <dd className="text-muted">
+                Vétusté du parc : âge estimé de chaque serveur (année de sortie du modèle ou de son processeur, à défaut date du BIOS), nombre par
+                modèle, par année et par fabricant. 8 ans et plus : à remplacer ; 5 à 7 ans : vieillissant. Numéro de série cliquable vers la
+                garantie Dell (date d&apos;expédition exacte).
+              </dd>
               <dt className="font-medium">Fiche serveur</dt>
               <dd className="text-muted">
                 Détail d’un serveur : système, versions, services, disques, sauvegardes, files, certificats, historique CPU / RAM / disque,

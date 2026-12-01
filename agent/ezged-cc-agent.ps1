@@ -15,7 +15,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '0.4.7'
+$AgentVersion = '0.4.8'
 $BaseDir = Split-Path -Parent $ConfigPath
 $LogFile = Join-Path $BaseDir 'agent.log'
 $StateFile = Join-Path $BaseDir 'state.json'
@@ -849,6 +849,7 @@ function Get-Inventory {
   if ($nt.UBR) { $build = "$build.$($nt.UBR)" }
   $cs = Get-CimInstance Win32_ComputerSystem
   $cpus = @(Get-CimInstance Win32_Processor)
+  $bios = Invoke-Safe 'bios' { Get-CimInstance Win32_BIOS }
 
   $ezConf = Read-IniKeys $EzgedConf @{ 'ezged.port' = 'port'; 'ezged.repository' = 'repository'; 'db.db_database' = 'database' }
   $revisionFile = Join-Path $Root 'etc\nchp\ezged\revision.txt'
@@ -896,6 +897,13 @@ function Get-Inventory {
       model   = $cs.Model
       cpuName = ($cpus | Select-Object -First 1).Name
       cores   = ($cpus | Measure-Object NumberOfCores -Sum).Sum
+      # Agent 0.4.8 : fabricant, numero de serie (Service Tag Dell), BIOS (date = indice d'age), memoire, processeurs.
+      manufacturer = [string]$cs.Manufacturer
+      sockets = $cpus.Count
+      memGB   = [math]::Round([double]$cs.TotalPhysicalMemory / 1GB)
+      serial  = Invoke-Safe 'bios-serial' { ([string]$bios.SerialNumber).Trim() }
+      biosVersion = Invoke-Safe 'bios-version' { ([string]$bios.SMBIOSBIOSVersion).Trim() }
+      biosDate = Invoke-Safe 'bios-date' { if ($bios.ReleaseDate) { ConvertTo-IsoDate $bios.ReleaseDate } else { $null } }
     }
   }
 }
