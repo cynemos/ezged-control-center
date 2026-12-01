@@ -188,6 +188,17 @@ Avec `TEAMVIEWER_API_TOKEN` dans le `.env` (jeton de script créé dans la conso
 
 Mise à jour des agents : avec `AGENT_AUTO_UPDATE=1` dans le `.env` de la console, chaque agent plus ancien télécharge le script embarqué par la console, vérifie son empreinte SHA256 et sa syntaxe, puis se remplace ; la nouvelle version tourne à la minute suivante. Activer cette option donne à la console le pouvoir d'exécuter du code en SYSTEM sur tout le parc : la protéger en conséquence (mot de passe fort, double authentification). `-NoAutoUpdate` à l'installation refuse ces mises à jour sur un serveur.
 
+### Actions à distance
+
+La fiche d'un serveur propose, dans la carte **Actions à distance**, une liste fermée d'actions exécutées par l'agent (0.4.9 minimum) à son rapport suivant, une minute au plus après la demande :
+
+- redémarrer, ou démarrer s'il est arrêté, un service surveillé (Apache, EzGED, MySQL). Les services dépendants arrêtés au passage sont relancés ; Apache est vérifié après redémarrage ;
+- resynchroniser l'heure (`w32tm /resync /force`, service W32Time démarré au besoin).
+
+Aucun script libre n'est accepté : la console ne peut demander que ces actions, et seulement sur les services surveillés par l'agent. Chaque demande est confirmée dans le navigateur, puis enregistrée avec son résultat (historique des 20 dernières sur la fiche). Une action pas encore remise à l'agent peut être annulée ; une action remise sans résultat au bout de 10 minutes passe en échec.
+
+**Redémarrage automatique** (page **Paramètres**, désactivé par défaut) : l'agent redémarre lui-même un service surveillé en démarrage automatique, arrêté depuis au moins deux rapports. Une seule tentative par heure et par service : si le service retombe, l'alerte reste ouverte. Les tentatives apparaissent dans l'historique de la fiche (« automatique »). Avant d'arrêter un service pour une maintenance, le passer en démarrage manuel.
+
 ### Certificat SSL
 
 Le certificat commun aux serveurs EzGED (renouvelé chaque année) se remplace depuis la page **Certificat SSL** :
@@ -213,7 +224,7 @@ CREATE USER 'ezgedcc'@'localhost' IDENTIFIED BY '...';
 
 ## Feuille de route
 
-- Actions à distance depuis un catalogue fermé (redémarrer un service, lancer un dump), avec journal.
+- Lancer un dump à la demande (demande un compte MariaDB autorisé à sauvegarder).
 - Remontée des dernières erreurs des journaux Apache, MariaDB et EzGED.
 - Plusieurs comptes utilisateurs.
 - Rapport mensuel PDF par client.

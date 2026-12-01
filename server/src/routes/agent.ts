@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { ACTIONS_AGENT_MIN, actionSettings, recordAutoActions, takePendingActions } from '../actions.js';
 import { evaluate, syncAlerts } from '../alerts.js';
 import { newToken, safeEqual, sha256 } from '../auth.js';
 import { config } from '../config.js';
@@ -183,7 +184,8 @@ export function agentRoutes(app: FastifyInstance, db: Db) {
     if (!server) return reply.code(401).send({ error: 'Jeton invalide' });
 
     const body = req.body ?? {};
-    const { inventory: rawInventory, ...rawSnapshot } = body;
+    // autoActions : redémarrages automatiques faits par l'agent, enregistrés à part (pas dans l'instantané).
+    const { inventory: rawInventory, autoActions, ...rawSnapshot } = body as AgentReport & { autoActions?: unknown };
     const inventory = normalizeInventory(rawInventory);
     const snapshot = normalizeSnapshot(rawSnapshot);
     const m = snapshot.metrics ?? {};
@@ -250,7 +252,18 @@ export function agentRoutes(app: FastifyInstance, db: Db) {
     const agentUpdate =
       script && script.version !== snapshot.agentVersion ? { version: script.version, sha256: script.sha256 } : undefined;
     const sslDeploy = versionAtLeast(snapshot.agentVersion, SSL_AGENT_MIN) ? await sslOffer(server.id) : undefined;
-    return { ok: true, inventoryIntervalMin: INVENTORY_INTERVAL_MIN, agentUpdate, sslDeploy };
+    // Actions à distance demandées depuis la console, et redémarrage automatique autorisé ou non.
+    const canAct = versionAtLeast(snapshot.agentVersion, ACTIONS_AGENT_MIN);
+    if (canAct && (await recordAutoActions(db, server.id, autoActions))) req.log.info({ serverId: server.id }, 'Redémarrage automatique signalé par l’agent');
+    const actions = canAct ? await takePendingActions(db, server.id) : [];
+    return {
+      ok: true,
+      inventoryIntervalMin: INVENTORY_INTERVAL_MIN,
+      agentUpdate,
+      sslDeploy,
+      actions: actions.length ? actions : undefined,
+      autoRestart: canAct ? actionSettings().autoRestart : undefined,
+    };
   });
 
   // Remplacement du certificat SSL demandé pour ce serveur : proposé tant qu'il est en attente, ou
@@ -325,6 +338,29 @@ export function agentRoutes(app: FastifyInstance, db: Db) {
       if (!rows.length) return reply.code(404).send({ error: 'Aucun remplacement en cours' });
       if (ok) req.log.info({ serverId: server.id }, `Certificat SSL remplacé : ${message ?? ''}`);
       else req.log.warn({ serverId: server.id }, `Échec du remplacement du certificat SSL : ${message ?? ''}`);
+      return { ok: true };
+    },
+  );
+
+  // Résultat d'une action à distance, envoyé par l'agent juste après l'exécution.
+  app.post<{ Params: { id: string }; Body: { ok?: boolean; message?: string } }>(
+    '/api/agent/actions/:id/result',
+    { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
+    async (req, reply) => {
+      const server = await authAgent(req);
+      if (!server) return reply.code(401).send({ error: 'Jeton invalide' });
+      if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) return reply.code(404).send({ error: 'Introuvable' });
+      const ok = req.body?.ok === true;
+      const message = String(req.body?.message ?? '').slice(0, 1000) || null;
+      const rows = await db.query<{ kind: string; target: string | null }>(
+        `UPDATE agent_actions SET status = $3, message = $4, updated_at = now()
+          WHERE id = $1 AND server_id = $2 AND status = 'running' RETURNING kind, target`,
+        [req.params.id, server.id, ok ? 'ok' : 'failed', message],
+      );
+      if (!rows.length) return reply.code(404).send({ error: 'Aucune action en cours' });
+      const log = { serverId: server.id, kind: rows[0].kind, target: rows[0].target };
+      if (ok) req.log.info(log, `Action à distance réussie : ${message ?? ''}`);
+      else req.log.warn(log, `Échec de l'action à distance : ${message ?? ''}`);
       return { ok: true };
     },
   );

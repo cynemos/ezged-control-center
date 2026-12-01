@@ -14,6 +14,7 @@ import { agentScript } from './agent.js';
 import { hardwareInfo } from '../hardware.js';
 import { sslRoutes } from './ssl.js';
 import { settingsRoutes } from './settings.js';
+import { actionRoutes } from './actions.js';
 import { mailSettings } from '../settings.js';
 import type { Inventory, Snapshot } from '../types.js';
 
@@ -186,6 +187,7 @@ export function apiRoutes(app: FastifyInstance, db: Db) {
     priv.addHook('preHandler', requireUser);
     sslRoutes(priv, db);
     settingsRoutes(priv, db);
+    actionRoutes(priv, db);
 
     priv.get('/api/me', async () => ({ user: config.adminUser, version: consoleVersion.version }));
 

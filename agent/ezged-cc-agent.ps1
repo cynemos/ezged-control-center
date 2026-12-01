@@ -15,7 +15,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '0.4.8'
+$AgentVersion = '0.4.9'
 $BaseDir = Split-Path -Parent $ConfigPath
 $LogFile = Join-Path $BaseDir 'agent.log'
 $StateFile = Join-Path $BaseDir 'state.json'
@@ -110,7 +110,7 @@ if (-not $ApacheRoot -or -not (Test-Path (Join-Path $ApacheRoot 'bin\httpd.exe')
 }
 $EzgedConf = Join-Path $Root 'etc\nchp\ezged\instance.conf'
 
-$state = @{ lastInventory = $null; inventoryIntervalMin = 60; cache = @{}; cpuTimes = @{} }
+$state = @{ lastInventory = $null; inventoryIntervalMin = 60; cache = @{}; cpuTimes = @{}; autoRestart = $false; downSince = @{}; autoTried = @{}; autoPending = @() }
 if (Test-Path $StateFile) {
   $s = Invoke-Safe 'state' { Get-Content $StateFile -Raw | ConvertFrom-Json }
   if ($s) {
@@ -120,6 +120,12 @@ if (Test-Path $StateFile) {
     if ($s.docs) { $state.docs = $s.docs }
     if ($s.cache) { foreach ($p in $s.cache.PSObject.Properties) { $state.cache[$p.Name] = $p.Value } }
     if ($s.cpuTimes) { foreach ($p in $s.cpuTimes.PSObject.Properties) { $state.cpuTimes[$p.Name] = $p.Value } }
+    # Redemarrage automatique (agent 0.4.9) : autorisation donnee par la console, service arrete depuis quand,
+    # derniere tentative par service, resultats pas encore remontes.
+    $state.autoRestart = ($s.autoRestart -eq $true)
+    if ($s.downSince) { foreach ($p in $s.downSince.PSObject.Properties) { $state.downSince[$p.Name] = $p.Value } }
+    if ($s.autoTried) { foreach ($p in $s.autoTried.PSObject.Properties) { $state.autoTried[$p.Name] = $p.Value } }
+    if ($s.autoPending) { $state.autoPending = @($s.autoPending) }
   }
 }
 
@@ -951,6 +957,14 @@ if ($report.backup) { $report.backup.ageHours = Get-AgeHours $report.backup.last
 if ($report.veeam) { $report.veeam.okAgeHours = Get-AgeHours $report.veeam.lastOkAt }
 if ($null -eq $report.pendingReboot) { $report.pendingReboot = $false }
 
+# Services arretes : depuis quand (redemarrage automatique seulement apres deux rapports consecutifs).
+foreach ($sv in @($report.services | Where-Object { $_ })) {
+  if ($sv.status -eq 'Stopped') { if (-not $state.downSince[$sv.name]) { $state.downSince[$sv.name] = (Get-Date).ToString('o') } }
+  else { $state.downSince.Remove($sv.name) }
+}
+# Redemarrages automatiques faits apres le rapport precedent : remontes avec celui-ci.
+if (@($state.autoPending).Count) { $report.autoActions = @($state.autoPending) }
+
 # Nouvelle version de l'agent : inventaire tout de suite, pour les informations qu'elle ajoute.
 $inventoryDue = $ForceInventory -or -not $state.lastInventory -or ($state.inventoryAgent -ne $AgentVersion) -or
   (((Get-Date) - [datetime]$state.lastInventory).TotalMinutes -ge $state.inventoryIntervalMin)
@@ -1145,6 +1159,75 @@ function Invoke-SslDeploy($Offer, [string]$Token) {
   }
 }
 
+# ---------------------------------------------------------------- actions a distance
+# Liste fermee, sans script libre : redemarrer un service surveille ($Services), resynchroniser l'heure.
+# Demandees depuis la fiche du serveur, executees apres le rapport, resultat renvoye aussitot.
+
+function Restart-Monitored([string]$Logical) {
+  if (-not ($Services -contains $Logical)) { throw "service non surveille : $Logical" }
+  $real = $script:ServiceReal[$Logical]
+  if ($Logical -like 'Apache*') { Restart-Apache; return "$real redemarre" }
+  $svc = Get-Service -Name $real
+  # Restart-Service -Force arrete aussi les services dependants : ceux qui tournaient sont relances.
+  $deps = @($svc.DependentServices | Where-Object { $_.Status -eq 'Running' } | ForEach-Object { $_.Name })
+  $wasRunning = ($svc.Status -eq 'Running')
+  if ($wasRunning) { Restart-Service -Name $real -Force } else { Start-Service -Name $real }
+  $svc.WaitForStatus('Running', [TimeSpan]::FromSeconds(120))
+  foreach ($d in $deps) { Start-Service -Name $d -ErrorAction SilentlyContinue }
+  $msg = if ($wasRunning) { "$real redemarre" } else { "$real demarre" }
+  if ($deps.Count) { $msg += " (services dependants relances : $($deps -join ', '))" }
+  return $msg
+}
+
+function Invoke-TimeResync {
+  $w = Get-Service -Name W32Time
+  if ($w.Status -ne 'Running') { Start-Service -Name W32Time; $w.WaitForStatus('Running', [TimeSpan]::FromSeconds(30)) }
+  $out = (& w32tm.exe /resync /force | ForEach-Object { [string]$_ } | Where-Object { $_.Trim() }) -join ' '
+  if ($LASTEXITCODE -ne 0) { throw "w32tm /resync : code $LASTEXITCODE $out" }
+  $src = (& w32tm.exe /query /source | Select-Object -First 1) -as [string]
+  return ("$out Source : $src").Trim()
+}
+
+function Invoke-RemoteActions($Actions, [string]$Token) {
+  foreach ($a in @($Actions | Where-Object { $_ -and $_.id })) {
+    $ok = $false
+    try {
+      switch ([string]$a.kind) {
+        'restart-service' { $msg = Restart-Monitored ([string]$a.target) }
+        'time-resync' { $msg = Invoke-TimeResync }
+        default { throw "action inconnue : $($a.kind)" }
+      }
+      $ok = $true
+    } catch { $msg = $_.Exception.Message }
+    Write-Log ("Action $($a.kind) $($a.target) : " + $(if ($ok) { 'OK ' } else { 'ECHEC ' }) + $msg)
+    $body = @{ ok = $ok; message = [string]$msg } | ConvertTo-Json -Compress
+    Invoke-RestMethod -Method Post -Uri ($cfg.serverUrl.TrimEnd('/') + "/api/agent/actions/$($a.id)/result") `
+      -Headers @{ Authorization = "Bearer $Token" } -ContentType 'application/json; charset=utf-8' `
+      -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 30 @Basic | Out-Null
+  }
+}
+
+# Redemarrage automatique, si la console l'autorise (page Parametres) : service surveille en demarrage
+# automatique, arrete depuis au moins deux rapports, une seule tentative par heure et par service.
+# Un service arrete expres pour une maintenance doit donc etre passe en demarrage manuel.
+function Invoke-AutoRestart {
+  if (-not $state.autoRestart) { return }
+  $done = $false
+  foreach ($sv in @($report.services | Where-Object { $_ -and $_.status -eq 'Stopped' -and $_.startType -eq 'Auto' })) {
+    $since = $state.downSince[$sv.name]
+    if (-not $since -or ((Get-Date) - [datetime]$since).TotalSeconds -lt 90) { continue }
+    $tried = $state.autoTried[$sv.name]
+    if ($tried -and ((Get-Date) - [datetime]$tried).TotalMinutes -lt 60) { continue }
+    $state.autoTried[$sv.name] = (Get-Date).ToString('o')
+    $ok = $false
+    try { $msg = Restart-Monitored $sv.name; $ok = $true } catch { $msg = $_.Exception.Message }
+    Write-Log ("Redemarrage automatique $($sv.name) : " + $(if ($ok) { 'OK ' } else { 'ECHEC ' }) + $msg)
+    $state.autoPending = @($state.autoPending) + @([ordered]@{ kind = 'restart-service'; target = $sv.name; ok = $ok; message = [string]$msg; at = ConvertTo-IsoDate (Get-Date) })
+    $done = $true
+  }
+  if ($done) { $state | ConvertTo-Json -Depth 10 | Set-Content -Path $StateFile -Encoding UTF8 }
+}
+
 # Mise a jour de l'agent proposee par la console : uniquement vers une version superieure,
 # script verifie par son empreinte SHA256 et par une analyse syntaxique avant de remplacer celui-ci.
 function Update-Agent($Offer, [string]$Token) {
@@ -1176,6 +1259,8 @@ try {
     -Body ([Text.Encoding]::UTF8.GetBytes($json)) -TimeoutSec 30 @Basic
   if ($inventoryDue -and $report.inventory) { $state.lastInventory = (Get-Date).ToString('o'); $state.inventoryAgent = $AgentVersion }
   if ($resp.inventoryIntervalMin) { $state.inventoryIntervalMin = [int]$resp.inventoryIntervalMin }
+  $state.autoPending = @()
+  $state.autoRestart = ($resp.autoRestart -eq $true)
   $state | ConvertTo-Json -Depth 10 | Set-Content -Path $StateFile -Encoding UTF8
 } catch {
   Write-Log "ERROR envoi : $($_.Exception.Message)"
@@ -1184,4 +1269,6 @@ try {
 
 # Apres l'envoi : un echec de mise a jour ne doit pas empecher le rapport.
 Invoke-Safe 'ssl' { Invoke-SslDeploy $resp.sslDeploy $token } | Out-Null
+Invoke-Safe 'actions' { Invoke-RemoteActions @($resp.actions) $token } | Out-Null
+Invoke-Safe 'autoRestart' { Invoke-AutoRestart } | Out-Null
 Invoke-Safe 'update' { Update-Agent $resp.agentUpdate $token } | Out-Null

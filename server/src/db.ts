@@ -128,6 +128,23 @@ CREATE TABLE IF NOT EXISTS ssl_jobs (
   PRIMARY KEY (bundle_id, server_id)
 );
 
+-- Actions à distance exécutées par l'agent (liste fermée : redémarrage d'un service surveillé,
+-- resynchronisation de l'heure). source : 'console' (demandée depuis la fiche) ou 'auto' (redémarrage
+-- automatique d'un service arrêté). status : pending, running (remise à l'agent), ok, failed.
+CREATE TABLE IF NOT EXISTS agent_actions (
+  id           UUID PRIMARY KEY,
+  server_id    UUID NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+  kind         TEXT NOT NULL,
+  target       TEXT,
+  source       TEXT NOT NULL DEFAULT 'console',
+  requested_by TEXT,
+  status       TEXT NOT NULL,
+  message      TEXT,
+  requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS agent_actions_server ON agent_actions (server_id, requested_at);
+
 -- Paramètres modifiables depuis la console (page Paramètres) ; priment sur le .env.
 CREATE TABLE IF NOT EXISTS settings (
   key        TEXT PRIMARY KEY,

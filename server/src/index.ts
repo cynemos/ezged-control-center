@@ -9,6 +9,7 @@ import { checkOffline, remindGedOutages } from './alerts.js';
 import { assertConfig, config } from './config.js';
 import { openDb } from './db.js';
 import { loadSettings } from './settings.js';
+import { loadActionSettings } from './actions.js';
 import { agentRoutes } from './routes/agent.js';
 import { apiRoutes } from './routes/api.js';
 import { syncTeamViewer } from './teamviewer.js';
@@ -33,6 +34,7 @@ const app = Fastify({
 
 const db = await openDb();
 await loadSettings(db);
+await loadActionSettings(db);
 
 await app.register(cookie);
 await app.register(rateLimit, { global: false });

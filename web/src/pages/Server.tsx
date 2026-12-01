@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { api, type AlertRow, type ServerSummary } from '../api';
+import { RemoteActions } from '../components/RemoteActions';
 import { Button, Card, Gauge, HealthLights, Kv, Pill, Ring, STATUS_HEX, Segmented, StatusBadge } from '../components/ui';
 import { ago, bytes, dateTime, hours } from '../format';
 import { usePoll } from '../hooks';
@@ -209,6 +210,8 @@ export default function Server() {
             ))}
           </ul>
         </Card>
+
+        <RemoteActions serverId={s.id} agentVersion={s.agentVersion} />
 
         <Card title="Processus surveillés" className="lg:col-span-2">
           {(snap.processes ?? []).length ? (

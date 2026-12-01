@@ -116,7 +116,10 @@ export default function Help() {
               <dt className="font-medium">Fiche serveur</dt>
               <dd className="text-muted">
                 Détail d’un serveur : système, versions, services, disques, sauvegardes, files, certificats, historique CPU / RAM / disque,
-                prise en main TeamViewer ou RustDesk.
+                prise en main TeamViewer ou RustDesk. Carte « Actions à distance » (agent 0.4.9) : redémarrer un service surveillé
+                (Apache, EzGED, MySQL) ou resynchroniser l&apos;heure, exécuté par l&apos;agent dans la minute, avec historique et résultat.
+                Liste fermée, aucun script libre. Le redémarrage automatique des services arrêtés s&apos;active dans la page Paramètres
+                (une tentative par heure et par service).
               </dd>
               <dt className="font-medium">Versions</dt>
               <dd className="text-muted">

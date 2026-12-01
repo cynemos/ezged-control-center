@@ -118,7 +118,7 @@ export default function Settings() {
     <div className="max-w-4xl space-y-5">
       <PageHeader
         title="Paramètres"
-        subtitle="Envoi des mails : notifications d'alerte et demande d'intervention. Les valeurs enregistrées ici priment sur le fichier .env."
+        subtitle="Envoi des mails (notifications d'alerte, demande d'intervention) et actions automatiques des agents. Les valeurs enregistrées ici priment sur le fichier .env."
       />
 
       <Card
@@ -249,6 +249,52 @@ export default function Settings() {
         </div>
         {testMsg && <p className={`mt-2 break-words text-sm ${testMsg.ok ? 'text-ok' : 'text-crit'}`}>{testMsg.text}</p>}
       </Card>
+
+      <AutoRestartCard />
     </div>
+  );
+}
+
+/** Redémarrage automatique des services surveillés arrêtés, enregistré dès le changement. */
+function AutoRestartCard() {
+  const [value, setValue] = useState<{ autoRestart: boolean; agentMin: string } | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    api<{ autoRestart: boolean; agentMin: string }>('/api/settings/actions')
+      .then(setValue)
+      .catch((e) => setMsg({ ok: false, text: (e as Error).message }));
+  }, []);
+
+  async function toggle(on: boolean) {
+    setMsg(null);
+    try {
+      await api('/api/settings/actions', { method: 'PUT', json: { autoRestart: on } });
+      setValue((v) => (v ? { ...v, autoRestart: on } : v));
+      setMsg({ ok: true, text: on ? 'Redémarrage automatique activé.' : 'Redémarrage automatique désactivé.' });
+    } catch (e) {
+      setMsg({ ok: false, text: (e as Error).message });
+    }
+  }
+
+  return (
+    <Card
+      title="Redémarrage automatique des services"
+      right={value && <Pill tone={value.autoRestart ? 'ok' : 'muted'}>{value.autoRestart ? 'activé' : 'désactivé'}</Pill>}
+    >
+      <p className="mb-3 text-sm text-muted">
+        L'agent redémarre lui-même un service surveillé (Apache, EzGED, MySQL) arrêté depuis au moins deux minutes, s'il est en démarrage
+        automatique. Une seule tentative par heure et par service : si le service retombe, l'alerte reste ouverte. Chaque tentative apparaît
+        dans « Actions à distance » sur la fiche du serveur. Pour une maintenance, passer le service en démarrage manuel avant de l'arrêter.
+        Agent {value?.agentMin ?? '0.4.9'} minimum.
+      </p>
+      {value && (
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" className="!p-0" checked={value.autoRestart} onChange={(e) => void toggle(e.target.checked)} />
+          Redémarrer automatiquement les services arrêtés
+        </label>
+      )}
+      {msg && <p className={`mt-2 text-sm ${msg.ok ? 'text-ok' : 'text-crit'}`}>{msg.text}</p>}
+    </Card>
   );
 }
