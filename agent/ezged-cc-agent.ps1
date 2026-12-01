@@ -15,7 +15,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '0.4.6'
+$AgentVersion = '0.4.7'
 $BaseDir = Split-Path -Parent $ConfigPath
 $LogFile = Join-Path $BaseDir 'agent.log'
 $StateFile = Join-Path $BaseDir 'state.json'
@@ -872,7 +872,8 @@ function Get-Inventory {
     }
     versions       = [ordered]@{
       # Revision (revision.txt : "13 (32385)" ou "32444") et version (4.2) d'EzGED.
-      ezged   = Invoke-Safe 'ezged-revision' { if (Test-Path $revisionFile) { (Get-Content $revisionFile -Raw).Trim() } }
+      # else $null explicite : sinon PowerShell 3/4 serialise le "rien" renvoye en objet vide {}.
+      ezged   = Invoke-Safe 'ezged-revision' { if (Test-Path $revisionFile) { ([string](Get-Content $revisionFile -Raw)).Trim() } else { $null } }
       ezgedVersion = Invoke-Safe 'ezged-version' { Get-EzgedVersion }
       apache  = Invoke-Safe 'apache-version' { Get-ExeVersion (Join-Path $ApacheRoot 'bin\httpd.exe') @('-v') 'Apache/(\S+)' }
       php     = Invoke-Safe 'php-version' { Get-ExeVersion (Join-Path $ApacheRoot 'php\php.exe') @('-v') 'PHP (\S+)' }

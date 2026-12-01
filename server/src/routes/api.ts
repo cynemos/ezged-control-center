@@ -6,7 +6,7 @@ import { launcherScript } from '../deploy.js';
 import { syncTeamViewer, tvStatus } from '../teamviewer.js';
 import { config } from '../config.js';
 import type { Db } from '../db.js';
-import { normalizeSnapshot } from '../normalize.js';
+import { normalizeInventory, normalizeSnapshot } from '../normalize.js';
 import { notifyChannels } from '../notify.js';
 import { osSupport } from '../oslife.js';
 import { consoleVersion, startedAt } from '../version.js';
@@ -91,6 +91,8 @@ function status(r: ServerRow): 'pending' | 'offline' | 'critical' | 'warning' | 
 }
 
 function summary(r: ServerRow) {
+  // Inventaires déjà stockés avant la correction : versions remises en texte à la lecture.
+  normalizeInventory(r.inventory);
   const m = r.snapshot?.metrics ?? {};
   const disks = m.disks ?? [];
   return {

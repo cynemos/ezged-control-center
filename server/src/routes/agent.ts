@@ -8,7 +8,7 @@ import { newToken, safeEqual, sha256 } from '../auth.js';
 import { config } from '../config.js';
 import type { Db } from '../db.js';
 import { bootstrapScript, consumeDeployToken, deployTokenValid } from '../deploy.js';
-import { normalizeSnapshot } from '../normalize.js';
+import { normalizeInventory, normalizeSnapshot } from '../normalize.js';
 import { decryptKey, SSL_AGENT_MIN, SSL_MAX_ATTEMPTS, SSL_STALE_MS, versionAtLeast } from '../ssl.js';
 import { requestTeamViewerSync } from '../teamviewer.js';
 import type { AgentReport, Inventory } from '../types.js';
@@ -183,7 +183,8 @@ export function agentRoutes(app: FastifyInstance, db: Db) {
     if (!server) return reply.code(401).send({ error: 'Jeton invalide' });
 
     const body = req.body ?? {};
-    const { inventory, ...rawSnapshot } = body;
+    const { inventory: rawInventory, ...rawSnapshot } = body;
+    const inventory = normalizeInventory(rawInventory);
     const snapshot = normalizeSnapshot(rawSnapshot);
     const m = snapshot.metrics ?? {};
     const diskMax = Math.max(0, ...(m.disks ?? []).map((d) => d.usedPct ?? 0));
