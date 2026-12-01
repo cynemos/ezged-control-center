@@ -15,7 +15,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '0.4.11'
+$AgentVersion = '0.4.12'
 $BaseDir = Split-Path -Parent $ConfigPath
 $LogFile = Join-Path $BaseDir 'agent.log'
 $StateFile = Join-Path $BaseDir 'state.json'
@@ -638,9 +638,12 @@ function Test-PendingReboot {
 }
 
 # ---------------------------------------------------------------- inventaire (toutes les heures)
+# Avertissements sur stderr (PHP : extension php_gettext.dll illisible...) : avec ErrorActionPreference = Stop,
+# PowerShell 5 en fait une erreur bloquante et la version n'est pas lue. Ils sont gardes comme simple texte.
 function Get-ExeVersion([string]$Exe, [string[]]$ExeArgs, [string]$Pattern) {
   if (-not (Test-Path $Exe)) { return $null }
-  $out = (& $Exe @ExeArgs 2>&1 | Out-String)
+  $ErrorActionPreference = 'Continue'
+  $out = (& $Exe @ExeArgs 2>&1 | ForEach-Object { [string]$_ } | Out-String)
   if ($out -match $Pattern) { return $Matches[1] }
   return $null
 }
@@ -888,7 +891,7 @@ function Get-Inventory {
       ezged   = Invoke-Safe 'ezged-revision' { if (Test-Path $revisionFile) { ([string](Get-Content $revisionFile -Raw)).Trim() } else { $null } }
       ezgedVersion = Invoke-Safe 'ezged-version' { Get-EzgedVersion }
       apache  = Invoke-Safe 'apache-version' { Get-ExeVersion (Join-Path $ApacheRoot 'bin\httpd.exe') @('-v') 'Apache/(\S+)' }
-      php     = Invoke-Safe 'php-version' { Get-ExeVersion (Join-Path $ApacheRoot 'php\php.exe') @('-v') 'PHP (\S+)' }
+      php     = Invoke-Safe 'php-version' { Get-ExeVersion (Join-Path $ApacheRoot 'php\php.exe') @('-v') 'PHP (\d\S*)' }
       mariadb = Invoke-Safe 'mariadb-version' { Get-ExeVersion (Join-Path $Root 'mysql\bin\mysqld.exe') @('--version') 'Ver (\S+)' }
     }
     ezged          = [ordered]@{
