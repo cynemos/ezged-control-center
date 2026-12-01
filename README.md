@@ -193,7 +193,7 @@ Mise à jour des agents : avec `AGENT_AUTO_UPDATE=1` dans le `.env` de la consol
 La fiche d'un serveur propose, dans la carte **Actions à distance**, une liste fermée d'actions exécutées par l'agent (0.4.9 minimum) à son rapport suivant, une minute au plus après la demande :
 
 - redémarrer, ou démarrer s'il est arrêté, un service surveillé (Apache, EzGED, MySQL). Les services dépendants arrêtés au passage sont relancés ; Apache est vérifié après redémarrage ;
-- resynchroniser l'heure (`w32tm /resync /force`, service W32Time démarré au besoin).
+- resynchroniser l'heure (`w32tm /resync /force`, service W32Time démarré au besoin). L'action n'est réussie que si `w32tm` confirme la resynchronisation ; sinon son message (par exemple source de temps injoignable) est affiché.
 
 Aucun script libre n'est accepté : la console ne peut demander que ces actions, et seulement sur les services surveillés par l'agent. Chaque demande est confirmée dans le navigateur, puis enregistrée avec son résultat (historique des 20 dernières sur la fiche). Une action pas encore remise à l'agent peut être annulée ; une action remise sans résultat au bout de 10 minutes passe en échec.
 

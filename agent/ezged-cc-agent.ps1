@@ -15,7 +15,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '0.4.9'
+$AgentVersion = '0.4.10'
 $BaseDir = Split-Path -Parent $ConfigPath
 $LogFile = Join-Path $BaseDir 'agent.log'
 $StateFile = Join-Path $BaseDir 'state.json'
@@ -1183,8 +1183,11 @@ function Invoke-TimeResync {
   $w = Get-Service -Name W32Time
   if ($w.Status -ne 'Running') { Start-Service -Name W32Time; $w.WaitForStatus('Running', [TimeSpan]::FromSeconds(30)) }
   $out = (& w32tm.exe /resync /force | ForEach-Object { [string]$_ } | Where-Object { $_.Trim() }) -join ' '
-  if ($LASTEXITCODE -ne 0) { throw "w32tm /resync : code $LASTEXITCODE $out" }
-  $src = (& w32tm.exe /query /source | Select-Object -First 1) -as [string]
+  $code = $LASTEXITCODE
+  $src = ((& w32tm.exe /query /source | Select-Object -First 1) -as [string])
+  # w32tm renvoie le code 0 meme quand la resynchronisation echoue (source injoignable, UDP 123 bloque) :
+  # seul le message de reussite fait foi ("The command completed successfully" ou "...correctement").
+  if ($code -ne 0 -or $out -notmatch 'successfully|correctement') { throw ("$out Source : $src").Trim() }
   return ("$out Source : $src").Trim()
 }
 
