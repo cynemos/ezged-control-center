@@ -29,7 +29,7 @@ export function interventionMail(s: ServerSummary, alerts: AlertRow[]): { subjec
   const head = [
     'Bonjour,',
     '',
-    `Merci d'intervenir sur le serveur EzGED du client ${client}.`,
+    `Il faut intervenir sur le serveur EzGED du client ${client}. Peux tu mettre un appel au planning s'il te plait.`,
     '',
     `Client : ${client}`,
     `Serveur : ${s.name}${s.hostname && s.hostname !== s.name ? ` (${s.hostname})` : ''}`,
