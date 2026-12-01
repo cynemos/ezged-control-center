@@ -15,7 +15,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '0.4.10'
+$AgentVersion = '0.4.11'
 $BaseDir = Split-Path -Parent $ConfigPath
 $LogFile = Join-Path $BaseDir 'agent.log'
 $StateFile = Join-Path $BaseDir 'state.json'
@@ -574,12 +574,17 @@ function Get-LogErrors {
   return $result
 }
 
+function Resolve-SpoolDir {
+  if (-not $script:SpoolDir) {
+    $script:SpoolDir = (Read-IniKeys $EzgedConf @{ 'dirs.spooldir' = 'spool' }).spool
+    if (-not $script:SpoolDir -or -not (Test-Path $script:SpoolDir)) { $script:SpoolDir = Join-Path $Root 'var\spool\ezged\instance' }
+  }
+  return $script:SpoolDir
+}
+
 function Get-QueueStates {
   $result = [ordered]@{}
-  if (-not $SpoolDir) {
-    $script:SpoolDir = (Read-IniKeys $EzgedConf @{ 'dirs.spooldir' = 'spool' }).spool
-    if (-not $SpoolDir -or -not (Test-Path $SpoolDir)) { $script:SpoolDir = Join-Path $Root 'var\spool\ezged\instance' }
-  }
+  [void](Resolve-SpoolDir)
   foreach ($q in $Queues) {
     $dir = Join-Path $SpoolDir $q
     if (-not (Test-Path $dir)) { continue }
@@ -897,6 +902,8 @@ function Get-Inventory {
     windowsUpdates = Get-WindowsUpdateState
     certificates   = @(Invoke-Safe 'certificates' { Get-ApacheCertificates } @())
     apacheSites    = @(Invoke-Safe 'apache-sites' { Get-ApacheSites } @())
+    # Agent 0.4.11 : fichiers que le nettoyage supprimerait (apercu affiche dans la console).
+    cleanup        = Invoke-Safe 'cleanup' { Get-CleanupPlan }
     # Fichiers de configuration Apache lus (diagnostic : SSL ou sites introuvables).
     apacheConf     = @(Invoke-Safe 'apache-conf' { Get-ApacheConfFiles } @())
     hardware       = [ordered]@{
@@ -912,6 +919,110 @@ function Get-Inventory {
       biosDate = Invoke-Safe 'bios-date' { if ($bios.ReleaseDate) { ConvertTo-IsoDate $bios.ReleaseDate } else { $null } }
     }
   }
+}
+
+# ---------------------------------------------------------------- nettoyage des vieux fichiers
+# Fichiers de plus de $CleanupDays jours, par categorie, dans des dossiers fixes. Jamais les documents
+# EzGED ni la base. Les $CleanupKeepDumps dumps les plus recents sont toujours gardes, meme anciens.
+$CleanupDays = 60
+$CleanupKeepDumps = 7
+$CleanupKeys = @('dumps', 'apacheLogs', 'ezgedLogs', 'temp', 'queues')
+# Files surveillees (alertes "Files" de la console) : enqueued, wait, ocr, convd, pdf2txt, ps2pdf par defaut.
+$CleanupQueues = @($Queues)
+# Journaux et leurs rotations (.log, .log.1, .log.2026-01-01, .log.zip) : jamais un .exe ou un .py voisin.
+$LogNameRe = '\.log(\.(\d[\d-]*|zip|gz|7z|bak|old))*$'
+
+function Get-OldFiles([string]$Dir, [switch]$Recurse, [string]$NameRe) {
+  if (-not $Dir -or -not (Test-Path $Dir -PathType Container)) { return @() }
+  $cutoff = (Get-Date).AddDays(-$CleanupDays)
+  return @(Get-ChildItem -Path $Dir -File -Recurse:$Recurse -Force -ErrorAction SilentlyContinue |
+      Where-Object { $_.LastWriteTime -lt $cutoff -and (-not $NameRe -or $_.Name -match $NameRe) })
+}
+
+# Dossiers d'une categorie, et elements a supprimer (fichiers, ou dossiers dump_* entiers).
+function Get-CleanupSet([string]$Key) {
+  $dirs = @(); $items = @()
+  switch ($Key) {
+    'dumps' {
+      $dirs = @($BackupDirs | Where-Object { Test-Path $_ -PathType Container })
+      $cutoff = (Get-Date).AddDays(-$CleanupDays)
+      $items = @($dirs | ForEach-Object {
+          Get-ChildItem -Path $_ -ErrorAction SilentlyContinue | Where-Object {
+            ($_.PSIsContainer -and $_.Name -match '^dump') -or
+            (-not $_.PSIsContainer -and ($_.Name -match '^dump.*\.(zip|7z|gz|sql)$' -or $_.Name -match '\.sql(\.(gz|zip|7z))?$'))
+          }
+        } | Sort-Object LastWriteTime -Descending | Select-Object -Skip $CleanupKeepDumps | Where-Object { $_.LastWriteTime -lt $cutoff })
+    }
+    'apacheLogs' {
+      $dirs = @(Join-Path $ApacheRoot 'logs')
+      $items = Get-OldFiles $dirs[0] -NameRe $LogNameRe
+    }
+    'ezgedLogs' {
+      $ini = Read-IniKeys $EzgedConf @{ 'dirs.logdir' = 'logdir'; 'jobd.logfile' = 'jobd' }
+      $logDir = if ($ini.logdir) { $ini.logdir } else { Join-Path $Root 'var\log' }
+      $dirs = @($logDir)
+      if ($ini.jobd) { $dirs += Split-Path -Parent $ini.jobd }
+      $dirs = @($dirs | Where-Object { $_ } | Select-Object -Unique)
+      $items = @(Get-OldFiles $logDir -Recurse -NameRe $LogNameRe) +
+        @($dirs | Where-Object { $_ -ne $logDir } | ForEach-Object { Get-OldFiles $_ -NameRe $LogNameRe })
+    }
+    'temp' {
+      $dirs = @((Join-Path $env:SystemRoot 'Temp'), (Join-Path $env:SystemRoot 'SoftwareDistribution\Download'))
+      $items = @($dirs | ForEach-Object { Get-OldFiles $_ -Recurse })
+    }
+    'queues' {
+      $spool = Resolve-SpoolDir
+      $dirs = @($CleanupQueues | ForEach-Object { Join-Path $spool $_ })
+      $items = @($dirs | ForEach-Object { Get-OldFiles $_ -Recurse })
+    }
+    default { throw "categorie inconnue : $Key" }
+  }
+  return [pscustomobject]@{ dirs = @($dirs); items = @($items | Where-Object { $_ }) }
+}
+
+function Get-CleanupPlan {
+  return [ordered]@{
+    days      = $CleanupDays
+    keepDumps = $CleanupKeepDumps
+    sets      = @($CleanupKeys | ForEach-Object {
+        $key = $_
+        $set = Get-CleanupSet $key
+        [ordered]@{
+          key   = $key
+          dirs  = @($set.dirs | Where-Object { Test-Path $_ -PathType Container })
+          count = $set.items.Count
+          bytes = [long](($set.items | ForEach-Object { Get-DumpSize $_ } | Measure-Object -Sum).Sum)
+        }
+      })
+  }
+}
+
+function Format-Size([double]$Bytes) {
+  if ($Bytes -ge 1GB) { return '{0:N1} Go' -f ($Bytes / 1GB) }
+  if ($Bytes -ge 1MB) { return '{0:N0} Mo' -f ($Bytes / 1MB) }
+  if ($Bytes -ge 1KB) { return '{0:N0} Ko' -f ($Bytes / 1KB) }
+  return "$([long]$Bytes) octets"
+}
+
+function Invoke-Cleanup([string]$Target) {
+  $keys = @(([string]$Target) -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+  if (-not $keys.Count) { throw 'aucune categorie' }
+  foreach ($k in $keys) { if (-not ($CleanupKeys -contains $k)) { throw "categorie inconnue : $k" } }
+  $parts = @()
+  foreach ($k in $keys) {
+    $set = Get-CleanupSet $k
+    $n = 0; $failed = 0; [long]$freed = 0
+    foreach ($item in $set.items) {
+      $size = Get-DumpSize $item
+      try { Remove-Item -LiteralPath $item.FullName -Recurse -Force -ErrorAction Stop; $n++; $freed += $size } catch { $failed++ }
+    }
+    $part = "$k : $n supprime(s), $(Format-Size $freed)"
+    if ($failed) { $part += ", $failed en echec (fichier utilise ou protege)" }
+    $parts += $part
+  }
+  # Inventaire au prochain passage : l'apercu de la console est aussitot a jour.
+  $state.lastInventory = $null
+  return "Plus de $CleanupDays jours. " + ($parts -join ' ; ')
 }
 
 # ---------------------------------------------------------------- envoi
@@ -1198,6 +1309,7 @@ function Invoke-RemoteActions($Actions, [string]$Token) {
       switch ([string]$a.kind) {
         'restart-service' { $msg = Restart-Monitored ([string]$a.target) }
         'time-resync' { $msg = Invoke-TimeResync }
+        'cleanup' { $msg = Invoke-Cleanup ([string]$a.target) }
         default { throw "action inconnue : $($a.kind)" }
       }
       $ok = $true
@@ -1208,6 +1320,7 @@ function Invoke-RemoteActions($Actions, [string]$Token) {
       -Headers @{ Authorization = "Bearer $Token" } -ContentType 'application/json; charset=utf-8' `
       -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 30 @Basic | Out-Null
   }
+  if (@($Actions | Where-Object { $_ -and $_.id }).Count) { $state | ConvertTo-Json -Depth 10 | Set-Content -Path $StateFile -Encoding UTF8 }
 }
 
 # Redemarrage automatique, si la console l'autorise (page Parametres) : service surveille en demarrage

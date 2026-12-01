@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { ACTION_KINDS, ACTIONS_AGENT_MIN, actionSettings, isActionKind, saveActionSettings } from '../actions.js';
+import { ACTION_KINDS, ACTIONS_AGENT_MIN, actionSettings, CLEANUP_SETS, isActionKind, KIND_AGENT_MIN, saveActionSettings } from '../actions.js';
 import { config } from '../config.js';
 import type { Db } from '../db.js';
 import { versionAtLeast } from '../ssl.js';
-import type { Snapshot } from '../types.js';
+import type { Inventory, Snapshot } from '../types.js';
 
 const UUID_RE = /^[0-9a-f-]{36}$/i;
 
@@ -20,13 +20,39 @@ interface ActionRow {
   updated_at: Date;
 }
 
+/** Aperçu du nettoyage, calculé par l'agent à chaque inventaire (toutes les heures). */
+function cleanupView(inv: Inventory | null, at: Date | null, agentOk: boolean) {
+  const c = inv?.cleanup;
+  const raw = c && Array.isArray(c.sets) ? c.sets : c?.sets ? [c.sets as unknown as NonNullable<typeof c>['sets'][number]] : [];
+  const byKey = new Map(raw.filter((x) => x && typeof x.key === 'string').map((x) => [x.key, x]));
+  return {
+    agentMin: KIND_AGENT_MIN.cleanup,
+    agentOk,
+    known: Boolean(c),
+    computedAt: at,
+    days: c?.days ?? 60,
+    keepDumps: c?.keepDumps ?? 7,
+    sets: Object.entries(CLEANUP_SETS).map(([key, label]) => {
+      const x = byKey.get(key);
+      const dirs = x?.dirs;
+      return {
+        key,
+        label,
+        dirs: Array.isArray(dirs) ? dirs.map(String) : typeof dirs === 'string' ? [dirs] : [],
+        count: typeof x?.count === 'number' ? x.count : 0,
+        bytes: typeof x?.bytes === 'number' ? x.bytes : 0,
+      };
+    }),
+  };
+}
+
 /** Routes des actions à distance (session requise : enregistrées dans le bloc privé). */
 export function actionRoutes(priv: FastifyInstance, db: Db) {
   // Historique et actions possibles pour un serveur : services surveillés remontés par l'agent.
   priv.get<{ Params: { id: string } }>('/api/servers/:id/actions', async (req, reply) => {
     if (!UUID_RE.test(req.params.id)) return reply.code(404).send({ error: 'Introuvable' });
-    const [srv] = await db.query<{ agent_version: string | null; snapshot: Snapshot | null }>(
-      'SELECT agent_version, snapshot FROM servers WHERE id = $1',
+    const [srv] = await db.query<{ agent_version: string | null; snapshot: Snapshot | null; inventory: Inventory | null; inventory_at: Date | null }>(
+      'SELECT agent_version, snapshot, inventory, inventory_at FROM servers WHERE id = $1',
       [req.params.id],
     );
     if (!srv) return reply.code(404).send({ error: 'Introuvable' });
@@ -44,6 +70,7 @@ export function actionRoutes(priv: FastifyInstance, db: Db) {
       autoRestart: actionSettings().autoRestart,
       kinds: ACTION_KINDS,
       services,
+      cleanup: cleanupView(srv.inventory, srv.inventory_at, versionAtLeast(srv.agent_version, KIND_AGENT_MIN.cleanup)),
       history: history.map((h) => ({
         id: h.id,
         kind: h.kind,
@@ -71,8 +98,8 @@ export function actionRoutes(priv: FastifyInstance, db: Db) {
         [req.params.id],
       );
       if (!srv) return reply.code(404).send({ error: 'Introuvable' });
-      if (!versionAtLeast(srv.agent_version, ACTIONS_AGENT_MIN)) {
-        return reply.code(400).send({ error: `Agent ${srv.agent_version ?? '?'} : version ${ACTIONS_AGENT_MIN} requise` });
+      if (!versionAtLeast(srv.agent_version, KIND_AGENT_MIN[kind])) {
+        return reply.code(400).send({ error: `Agent ${srv.agent_version ?? '?'} : version ${KIND_AGENT_MIN[kind]} requise` });
       }
       let target: string | null = null;
       if (kind === 'restart-service') {
@@ -81,8 +108,19 @@ export function actionRoutes(priv: FastifyInstance, db: Db) {
         target = String(req.body?.target ?? '');
         if (!names.includes(target)) return reply.code(400).send({ error: 'Service non surveillé sur ce serveur' });
       }
+      if (kind === 'cleanup') {
+        // Catégories connues seulement, dédoublonnées et remises dans l'ordre : l'agent revérifie la liste.
+        const asked = new Set(String(req.body?.target ?? '').split(',').map((k) => k.trim()));
+        const keys = Object.keys(CLEANUP_SETS).filter((k) => asked.has(k));
+        if (!keys.length || [...asked].some((k) => k && !Object.prototype.hasOwnProperty.call(CLEANUP_SETS, k))) {
+          return reply.code(400).send({ error: 'Catégories de nettoyage invalides' });
+        }
+        target = keys.join(',');
+      }
+      // Un seul nettoyage à la fois, quelles que soient les catégories.
       const [busy] = await db.query(
-        `SELECT 1 FROM agent_actions WHERE server_id = $1 AND kind = $2 AND target IS NOT DISTINCT FROM $3 AND status IN ('pending', 'running')`,
+        `SELECT 1 FROM agent_actions WHERE server_id = $1 AND kind = $2 AND ($2 = 'cleanup' OR target IS NOT DISTINCT FROM $3)
+            AND status IN ('pending', 'running')`,
         [req.params.id, kind, target],
       );
       if (busy) return reply.code(409).send({ error: 'Cette action est déjà en attente ou en cours' });

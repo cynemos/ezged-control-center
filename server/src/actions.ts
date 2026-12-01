@@ -9,8 +9,24 @@ export const ACTIONS_AGENT_MIN = '0.4.9';
 export const ACTION_KINDS = {
   'restart-service': 'Redémarrage du service',
   'time-resync': "Resynchronisation de l'heure",
+  cleanup: 'Nettoyage des vieux fichiers',
 } as const;
 export type ActionKind = keyof typeof ACTION_KINDS;
+/** Version d'agent requise par action (le nettoyage est arrivé après les deux autres). */
+export const KIND_AGENT_MIN: Record<ActionKind, string> = {
+  'restart-service': ACTIONS_AGENT_MIN,
+  'time-resync': ACTIONS_AGENT_MIN,
+  cleanup: '0.4.11',
+};
+/** Catégories du nettoyage, dans l'ordre d'affichage. L'agent vérifie la même liste. */
+export const CLEANUP_SETS = {
+  dumps: 'Dumps MariaDB',
+  apacheLogs: 'Journaux Apache',
+  ezgedLogs: 'Journaux EzGED',
+  temp: 'Fichiers temporaires Windows',
+  queues: 'Files de traitement EzGED',
+} as const;
+export type CleanupKey = keyof typeof CLEANUP_SETS;
 /** Action remise à l'agent sans résultat au bout de ce délai : comptée en échec (agent interrompu). */
 export const ACTION_STALE_MIN = 10;
 

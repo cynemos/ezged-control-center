@@ -159,6 +159,8 @@ export interface Inventory {
     biosVersion?: string;
     biosDate?: string;
   };
+  /** Fichiers que le nettoyage supprimerait (agent 0.4.11). */
+  cleanup?: { days: number; keepDumps: number; sets: { key: string; dirs: string[]; count: number; bytes: number }[] } | null;
 }
 
 export interface AgentReport extends Snapshot {

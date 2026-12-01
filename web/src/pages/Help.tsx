@@ -117,7 +117,9 @@ export default function Help() {
               <dd className="text-muted">
                 Détail d’un serveur : système, versions, services, disques, sauvegardes, files, certificats, historique CPU / RAM / disque,
                 prise en main TeamViewer ou RustDesk. Carte « Actions à distance » (agent 0.4.9) : redémarrer un service surveillé
-                (Apache, EzGED, MySQL) ou resynchroniser l&apos;heure, exécuté par l&apos;agent dans la minute, avec historique et résultat.
+                (Apache, EzGED, MySQL), resynchroniser l&apos;heure ou, avec l&apos;agent 0.4.11, supprimer les fichiers de plus de 60 jours
+                (dumps au-delà des 7 plus récents, journaux Apache et EzGED, fichiers temporaires Windows, files de traitement), après un
+                aperçu du nombre de fichiers et de la place libérée. Exécuté par l&apos;agent dans la minute, avec historique et résultat.
                 Liste fermée, aucun script libre. Le redémarrage automatique des services arrêtés s&apos;active dans la page Paramètres
                 (une tentative par heure et par service).
               </dd>
