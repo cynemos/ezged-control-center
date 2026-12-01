@@ -2,8 +2,10 @@ import { useState } from 'react';
 import { api, BASE_PATH, type AlertRow, type ServerSummary } from '../api';
 import { STATUS_LABEL } from './ui';
 
-// Les messageries (Outlook surtout) tronquent ou refusent un lien mailto: trop long : ~2000 caractères encodés.
-const MAILTO_MAX = 1900;
+// Nouveau message prérempli dans Outlook sur le web (Microsoft 365), ouvert dans un nouvel onglet.
+const OUTLOOK_COMPOSE = 'https://outlook.cloud.microsoft/mail/deeplink/compose';
+// Au-delà de ~8000 caractères, l'adresse peut être refusée par le serveur : marge gardée.
+const URL_MAX = 6000;
 
 const when = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleString('fr-FR', { timeZone: 'Europe/Paris', dateStyle: 'short', timeStyle: 'short' }) : 'jamais';
@@ -51,7 +53,7 @@ export function interventionMail(s: ServerSummary, alerts: AlertRow[]): { subjec
   const tail = ['', 'Cordialement,'];
 
   // Problèmes ajoutés tant que le lien reste sous la limite ; le reste est signalé avec le lien vers la fiche.
-  const fit = (lines: string[]) => encodeURIComponent([...head, ...lines, ...tail].join('\n')).length + encodeURIComponent(subject).length < MAILTO_MAX;
+  const fit = (lines: string[]) => encodeURIComponent([...head, ...lines, ...tail].join('\n')).length + encodeURIComponent(subject).length < URL_MAX;
   const kept: string[] = [];
   for (const p of problems) {
     const short = p.length > 400 ? `${p.slice(0, 400)}…` : p;
@@ -62,25 +64,36 @@ export function interventionMail(s: ServerSummary, alerts: AlertRow[]): { subjec
   return { subject, body: [...head, ...kept, ...tail].join('\n') };
 }
 
-/** Bouton « Demande d'intervention » : ouvre la messagerie du poste avec le mail prérempli. */
+/** Bouton « Demande d'intervention » : ouvre Outlook sur le web avec le mail prérempli. */
 export function InterventionButton({ server }: { server: ServerSummary }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const send = async () => {
     setBusy(true);
     setErr('');
+    // Onglet ouvert tout de suite, pendant le clic : ouvert après les appels réseau, il serait bloqué comme popup.
+    const w = window.open('', '_blank');
+    if (w) w.opener = null;
     try {
       const [rcpt, alerts] = await Promise.all([getRecipients(), api<AlertRow[]>('/api/alerts')]);
       const { subject, body } = interventionMail(
         server,
         alerts.filter((a) => a.server_id === server.id),
       );
-      // Adresses laissées en clair (Outlook ne décode pas toujours %40), espaces retirés.
+      // Adresses séparées par des virgules, espaces et points-virgules retirés.
       const addr = (v: string) => v.replace(/[\s;]+/g, ',').replace(/,+/g, ',').replace(/^,|,$/g, '');
-      const params = [`subject=${encodeURIComponent(subject)}`, ...(rcpt.cc ? [`cc=${addr(rcpt.cc)}`] : []), `body=${encodeURIComponent(body)}`];
-      window.location.href = `mailto:${addr(rcpt.to)}?${params.join('&')}`;
+      const params = new URLSearchParams();
+      if (rcpt.to) params.set('to', addr(rcpt.to));
+      if (rcpt.cc) params.set('cc', addr(rcpt.cc));
+      params.set('subject', subject);
+      params.set('body', body);
+      // URLSearchParams code les espaces en « + » : Outlook les laisserait tels quels.
+      const url = `${OUTLOOK_COMPOSE}?${params.toString().replace(/\+/g, '%20')}`;
+      if (w) w.location.href = url;
+      else window.location.href = url;
       if (!rcpt.to) setErr('INTERVENTION_EMAIL_TO non configuré');
     } catch (e) {
+      w?.close();
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
@@ -91,7 +104,7 @@ export function InterventionButton({ server }: { server: ServerSummary }) {
       <button
         onClick={send}
         disabled={busy}
-        title="Préparer un mail de demande d'intervention au service technique (problèmes détectés inclus)"
+        title="Préparer dans Outlook un mail de demande d'intervention au service technique (problèmes détectés inclus)"
         className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-line/70 bg-black/20 px-2 py-1 text-xs text-muted transition hover:border-accent/60 hover:text-accent disabled:opacity-50"
       >
         <svg className="h-3.5 w-3.5" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8">
