@@ -50,7 +50,12 @@ export interface ServerSummary {
   backupAgeHours: number | null;
   httpMs: number | null;
   pendingReboot: boolean;
-  versions: { ezged: string | null; ezgedRevision: string | null; apache: string | null; php: string | null; mariadb: string | null; windows: string | null };
+  versions: {
+    ezged: string | null;
+    ezgedRevision: string | null;
+    /** Remarque tirée de la révision : « dernière v3.2 ». */
+    ezgedNote: string | null;
+    apache: string | null; php: string | null; mariadb: string | null; windows: string | null };
   windowsUpdatesPending: number | null;
   /** Système : édition, version (24H2), build, fin de support Microsoft. */
   os: {

@@ -11,6 +11,7 @@ import { notifyChannels } from '../notify.js';
 import { osSupport } from '../oslife.js';
 import { consoleVersion, startedAt } from '../version.js';
 import { agentScript } from './agent.js';
+import { ezgedFromRevision } from '../ezged.js';
 import { hardwareInfo } from '../hardware.js';
 import { sslRoutes } from './ssl.js';
 import { settingsRoutes } from './settings.js';
@@ -115,8 +116,10 @@ function summary(r: ServerRow) {
     pendingReboot: r.snapshot?.pendingReboot ?? false,
     versions: {
       // Version EzGED (v3.5, v4.2...) ; la révision (revision.txt) est donnée à part.
-      ezged: r.inventory?.versions?.ezgedVersion ? `v${r.inventory.versions.ezgedVersion}` : null,
+      // À défaut de version lue sur le serveur, celle d'une révision connue (13469 : dernière v3.2).
+      ezged: r.inventory?.versions?.ezgedVersion ? `v${r.inventory.versions.ezgedVersion}` : (ezgedFromRevision(r.inventory?.versions?.ezged)?.version ?? null),
       ezgedRevision: r.inventory?.versions?.ezged ?? null,
+      ezgedNote: ezgedFromRevision(r.inventory?.versions?.ezged)?.note ?? null,
       apache: r.inventory?.versions?.apache ?? null,
       php: r.inventory?.versions?.php ?? null,
       mariadb: r.inventory?.versions?.mariadb ?? null,

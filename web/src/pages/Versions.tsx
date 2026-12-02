@@ -475,7 +475,10 @@ export default function Versions() {
                         </span>
                       )}
                       {k === 'ezged' && s.versions.ezgedRevision && (
-                        <div className="mt-0.5 text-[11px] text-muted">rév. {s.versions.ezgedRevision}</div>
+                        <div className="mt-0.5 text-[11px] text-muted">
+                          rév. {s.versions.ezgedRevision}
+                          {s.versions.ezgedNote && <span className="text-ok"> · {s.versions.ezgedNote}</span>}
+                        </div>
                       )}
                     </td>
                   );
