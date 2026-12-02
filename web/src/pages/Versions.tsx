@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { type ReactNode, type RefObject, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import type { ServerSummary } from '../api';
 import { Card, PageHeader, Pill, StatusBadge } from '../components/ui';
@@ -58,13 +58,71 @@ function support(s: ServerSummary): Support {
   return 'ok';
 }
 
-/** Barres horizontales : une ligne par valeur, la plus fréquente ou la plus récente en premier. */
-function Bars({ rows, warnIf }: { rows: [string, number][]; warnIf?: (v: string) => boolean }) {
+/** Filtre posé par un clic sur une barre ou un compteur : clé unique, libellé affiché, test d'un serveur. */
+interface Pick {
+  key: string;
+  label: string;
+  test: (s: ServerSummary) => boolean;
+}
+
+/** Filtre actif d'un tableau : un clic sur le même critère le retire ; sinon le tableau défile à l'écran. */
+function usePick(ref: RefObject<HTMLDivElement | null>) {
+  const [pick, setPick] = useState<Pick | null>(null);
+  const choose = (p: Pick) => {
+    if (pick?.key === p.key) return setPick(null);
+    setPick(p);
+    requestAnimationFrame(() => ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  };
+  return { pick, setPick, choose };
+}
+
+/** Pastille du filtre actif, au-dessus du tableau filtré. */
+function PickBar({ pick, onClear, total, shown, children }: { pick: Pick | null; onClear: () => void; total: number; shown: number; children?: ReactNode }) {
+  if (!pick && !children) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {children}
+      {pick && (
+        <>
+          <button
+            type="button"
+            onClick={onClear}
+            className="rounded-full bg-accent/15 px-3 py-1 text-xs text-accent ring-1 ring-accent/40 hover:bg-accent/25"
+            title="Retirer le filtre"
+          >
+            {pick.label} ✕
+          </button>
+          <span className="text-xs text-muted">
+            {shown} / {total}
+          </span>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Barres horizontales : une ligne par valeur, la plus fréquente ou la plus récente en premier. Un clic filtre le tableau. */
+function Bars({
+  rows,
+  warnIf,
+  active,
+  onPick,
+}: {
+  rows: [string, number][];
+  warnIf?: (v: string) => boolean;
+  active?: string | null;
+  onPick?: (v: string) => void;
+}) {
   const max = Math.max(1, ...rows.map(([, n]) => n));
   return (
     <ul className="space-y-2.5">
       {rows.map(([v, n]) => (
-        <li key={v} className="text-sm">
+        <li
+          key={v}
+          className={`-mx-2 cursor-pointer rounded-lg px-2 py-1 text-sm transition hover:bg-white/[0.04] ${active === v ? 'bg-white/[0.06] ring-1 ring-accent/40' : ''}`}
+          onClick={() => onPick?.(v)}
+          title="Voir les serveurs concernés"
+        >
           <div className="mb-1 flex items-baseline justify-between gap-3">
             <span className={`min-w-0 break-words tabular-nums ${v === 'inconnue' ? 'text-muted' : warnIf?.(v) ? 'text-warn' : ''}`}>
               {v}
@@ -90,7 +148,21 @@ function count(values: (string | null)[]): Map<string, number> {
 }
 
 /** Répartition d'un composant : une barre par version, la plus récente en premier. */
-function Distribution({ k, label, values, latest }: { k: Key; label: string; values: (string | null)[]; latest?: string }) {
+function Distribution({
+  k,
+  label,
+  values,
+  latest,
+  pick,
+  choose,
+}: {
+  k: Key;
+  label: string;
+  values: (string | null)[];
+  latest?: string;
+  pick: Pick | null;
+  choose: (p: Pick) => void;
+}) {
   const cmp = (a: string, b: string) => cmpComponent(k, a, b);
   const rows = [...count(values).entries()].sort((a, b) => (a[0] === 'inconnue' ? 1 : b[0] === 'inconnue' ? -1 : cmp(b[0], a[0])));
   const upToDate = latest ? values.filter((v) => v && cmp(v, latest) >= 0).length : 0;
@@ -99,25 +171,46 @@ function Distribution({ k, label, values, latest }: { k: Key; label: string; val
       title={label}
       right={
         latest && (
-          <span className="text-xs text-muted">
+          <button
+            type="button"
+            className="text-xs text-muted hover:text-text"
+            title="Voir les serveurs qui ne sont pas à jour"
+            onClick={() =>
+              choose({
+                key: `${k}:old`,
+                label: `${label} pas à jour (< ${latest})`,
+                test: (s) => !s.versions[k] || cmp(s.versions[k]!, latest) < 0,
+              })
+            }
+          >
             <b className={upToDate === values.length ? 'text-ok' : 'text-warn'}>{upToDate}</b> / {values.length} à jour
-          </span>
+          </button>
         )
       }
     >
-      <Bars rows={rows} warnIf={(v) => !!latest && cmp(v, latest) < 0} />
+      <Bars
+        rows={rows}
+        warnIf={(v) => !!latest && cmp(v, latest) < 0}
+        active={pick?.key.startsWith(`${k}=`) ? pick.key.slice(k.length + 1) : null}
+        onPick={(v) => choose({ key: `${k}=${v}`, label: `${label} ${v}`, test: (s) => (s.versions[k] ?? 'inconnue') === v })}
+      />
     </Card>
   );
 }
 
-/** Compteur cliquable de la synthèse système. */
-function Stat({ n, label, tone }: { n: number; label: string; tone: 'ok' | 'warn' | 'crit' | 'muted' }) {
+/** Compteur cliquable de la synthèse système : filtre le tableau des systèmes. */
+function Stat({ n, label, tone, active, onClick }: { n: number; label: string; tone: 'ok' | 'warn' | 'crit' | 'muted'; active?: boolean; onClick?: () => void }) {
   const color = { ok: 'text-ok', warn: 'text-warn', crit: 'text-crit', muted: 'text-muted' }[tone];
   return (
-    <div className="rounded-lg border border-white/[0.05] bg-black/20 px-3 py-2">
+    <button
+      type="button"
+      onClick={onClick}
+      title="Voir les serveurs concernés"
+      className={`rounded-lg border border-white/[0.05] bg-black/20 px-3 py-2 text-left transition hover:bg-white/[0.04] ${active ? 'ring-1 ring-accent/60' : ''}`}
+    >
       <div className={`text-2xl font-bold tabular-nums ${n ? color : 'text-muted'}`}>{n}</div>
       <div className="text-xs text-muted">{label}</div>
-    </div>
+    </button>
   );
 }
 
@@ -134,14 +227,17 @@ function SupportCell({ s }: { s: ServerSummary }) {
   );
 }
 
+const releaseOf = (s: ServerSummary) =>
+  s.os ? [displayVersion(s.os.version), `build ${s.os.build?.split('.')[0] ?? '?'}`].filter(Boolean).join(' · ') : 'inconnue';
+
 function OsSection({ servers }: { servers: ServerSummary[] }) {
+  const tableRef = useRef<HTMLDivElement>(null);
+  const { pick, setPick, choose } = usePick(tableRef);
   const withOs = servers.filter((s) => s.os);
   const editions = [...count(servers.map((s) => s.os?.caption ?? null)).entries()].sort((a, b) => b[1] - a[1]);
   const releases = [
     ...count(
-      servers.map((s) =>
-        s.os ? [displayVersion(s.os.version), `build ${s.os.build?.split('.')[0] ?? '?'}`].filter(Boolean).join(' · ') : null,
-      ),
+      servers.map((s) => (s.os ? releaseOf(s) : null)),
     ).entries(),
   ].sort((a, b) =>
     a[0] === 'inconnue'
@@ -157,7 +253,7 @@ function OsSection({ servers }: { servers: ServerSummary[] }) {
   const reboot = servers.filter((s) => s.pendingReboot).length;
 
   // Ordre du tableau : fin de support la plus proche d'abord, puis nom.
-  const rows = [...servers].sort(
+  const rows = servers.filter((s) => !pick || pick.test(s)).sort(
     (a, b) => (a.os?.supportDaysLeft ?? Infinity) - (b.os?.supportDaysLeft ?? Infinity) || a.name.localeCompare(b.name, 'fr'),
   );
 
@@ -170,27 +266,78 @@ function OsSection({ servers }: { servers: ServerSummary[] }) {
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <Card title="Éditions">
-          <Bars rows={editions} />
+          <Bars
+            rows={editions}
+            active={pick?.key.startsWith('edition=') ? pick.key.slice(8) : null}
+            onPick={(v) => choose({ key: `edition=${v}`, label: v, test: (s) => (s.os?.caption ?? 'inconnue') === v })}
+          />
         </Card>
         <Card title="Versions et builds">
-          <Bars rows={releases} />
+          <Bars
+            rows={releases}
+            active={pick?.key.startsWith('release=') ? pick.key.slice(8) : null}
+            onPick={(v) => choose({ key: `release=${v}`, label: v, test: (s) => releaseOf(s) === v })}
+          />
         </Card>
         <Card title="Support Microsoft">
           <div className="grid grid-cols-2 gap-2">
-            <Stat n={sup.expired} label="hors support" tone="crit" />
-            <Stat n={sup.soon} label="fin < 12 mois" tone="warn" />
-            <Stat n={sup.ok} label="supportés" tone="ok" />
-            <Stat n={sup.unknown} label="non référencés" tone="muted" />
+            {(
+              [
+                ['expired', 'hors support', 'crit'],
+                ['soon', 'fin < 12 mois', 'warn'],
+                ['ok', 'supportés', 'ok'],
+                ['unknown', 'non référencés', 'muted'],
+              ] as const
+            ).map(([k, label, tone]) => (
+              <Stat
+                key={k}
+                n={sup[k]}
+                label={label}
+                tone={tone}
+                active={pick?.key === `support=${k}`}
+                onClick={() => choose({ key: `support=${k}`, label: `support : ${label}`, test: (s) => support(s) === k })}
+              />
+            ))}
           </div>
         </Card>
         <Card title="Mises à jour Windows">
           <div className="grid grid-cols-2 gap-2">
-            <Stat n={pending} label="MAJ en attente" tone="warn" />
-            <Stat n={stale} label={`sans MAJ > ${STALE_UPDATE_DAYS} j`} tone="warn" />
-            <Stat n={reboot} label="redémarrage requis" tone="warn" />
-            <Stat n={servers.length - withOs.length} label="sans inventaire" tone="muted" />
+            <Stat
+              n={pending}
+              label="MAJ en attente"
+              tone="warn"
+              active={pick?.key === 'upd:pending'}
+              onClick={() => choose({ key: 'upd:pending', label: 'MAJ Windows en attente', test: (s) => (s.windowsUpdatesPending ?? 0) > 0 })}
+            />
+            <Stat
+              n={stale}
+              label={`sans MAJ > ${STALE_UPDATE_DAYS} j`}
+              tone="warn"
+              active={pick?.key === 'upd:stale'}
+              onClick={() =>
+                choose({ key: 'upd:stale', label: `sans MAJ depuis ${STALE_UPDATE_DAYS} j`, test: (s) => Boolean(s.os) && (daysSince(s.os!.lastUpdateAt) ?? 0) > STALE_UPDATE_DAYS })
+              }
+            />
+            <Stat
+              n={reboot}
+              label="redémarrage requis"
+              tone="warn"
+              active={pick?.key === 'upd:reboot'}
+              onClick={() => choose({ key: 'upd:reboot', label: 'redémarrage requis', test: (s) => s.pendingReboot })}
+            />
+            <Stat
+              n={servers.length - withOs.length}
+              label="sans inventaire"
+              tone="muted"
+              active={pick?.key === 'upd:noinv'}
+              onClick={() => choose({ key: 'upd:noinv', label: 'sans inventaire', test: (s) => !s.os })}
+            />
           </div>
         </Card>
+      </div>
+
+      <div ref={tableRef} className="scroll-mt-4">
+        <PickBar pick={pick} onClear={() => setPick(null)} total={servers.length} shown={rows.length} />
       </div>
 
       <div className="glass animate-rise overflow-x-auto rounded-xl">
@@ -244,6 +391,7 @@ function OsSection({ servers }: { servers: ServerSummary[] }) {
             })}
           </tbody>
         </table>
+        {!rows.length && <p className="py-8 text-center text-sm text-muted">Aucun serveur ne correspond.</p>}
       </div>
     </section>
   );
@@ -252,6 +400,9 @@ function OsSection({ servers }: { servers: ServerSummary[] }) {
 export default function Versions() {
   const { data } = usePoll<ServerSummary[]>('/api/servers', 120_000);
   const servers = data ?? [];
+  const tableRef = useRef<HTMLDivElement>(null);
+  const { pick, setPick, choose } = usePick(tableRef);
+  const shown = servers.filter((s) => !pick || pick.test(s));
 
   // Version la plus récente observée sur le parc, par composant.
   const latest = useMemo(() => {
@@ -276,8 +427,12 @@ export default function Versions() {
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         {COLS.map(([k, label]) => (
-          <Distribution key={k} k={k} label={label} values={servers.map((s) => s.versions[k])} latest={latest[k]} />
+          <Distribution key={k} k={k} label={label} values={servers.map((s) => s.versions[k])} latest={latest[k]} pick={pick} choose={choose} />
         ))}
+      </div>
+
+      <div ref={tableRef} className="scroll-mt-4">
+        <PickBar pick={pick} onClear={() => setPick(null)} total={servers.length} shown={shown.length} />
       </div>
 
       <div className="glass animate-rise overflow-x-auto rounded-xl">
@@ -293,7 +448,7 @@ export default function Versions() {
             </tr>
           </thead>
           <tbody>
-            {servers.map((s) => (
+            {shown.map((s) => (
               <tr key={s.id} className="group">
                 <td>
                   <StatusBadge status={s.status} />
@@ -330,6 +485,7 @@ export default function Versions() {
             ))}
           </tbody>
         </table>
+        {data && !shown.length && <p className="py-8 text-center text-sm text-muted">Aucun serveur ne correspond.</p>}
       </div>
 
       <OsSection servers={servers} />

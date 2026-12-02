@@ -142,12 +142,14 @@ export default function Help() {
               <dt className="font-medium">Versions</dt>
               <dd className="text-muted">
                 Versions EzGED, Apache, PHP, MariaDB et agent ; systèmes d’exploitation avec fin de support Microsoft et état des mises à
-                jour Windows.
+                jour Windows. Un clic sur une version, une édition ou un compteur filtre le tableau sur les serveurs concernés ; « x / y à
+                jour » liste ceux qui ne le sont pas.
               </dd>
               <dt className="font-medium">Alertes</dt>
               <dd className="text-muted">
-                Alertes en cours et historique. « Prendre en compte » grise l’alerte sans la fermer ; elle se ferme seule une fois le
-                problème réglé.
+                Onglet « Arrêts GED » (par défaut) : analyse des arrêts de la GED. Onglet « En cours » : alertes ouvertes regroupées par
+                serveur, critiques dépliées. « Prendre en compte » grise l’alerte sans la fermer ; elle se ferme seule une fois le problème
+                réglé.
               </dd>
               <dt className="font-medium">Agents à déployer</dt>
               <dd className="text-muted">
@@ -211,9 +213,14 @@ export default function Help() {
               « Je m’en occupe » acquitte l’alerte et coupe les rappels ; le bandeau reste jusqu’au redémarrage du service.
             </p>
             <p className="text-muted">
-              L’onglet <strong className="text-text">Arrêts GED</strong> de la page Alertes retrace ces arrêts sur 7 à 180 jours : par
-              serveur, le nombre d’arrêts et la durée cumulée d’indisponibilité de la GED ; puis chaque arrêt avec le service, la date, la
-              reprise, la durée et le motif. Le motif est déduit des alertes ouvertes dans la demi-heure précédente (redémarrage du serveur,
+              L’onglet <strong className="text-text">Arrêts GED</strong> de la page Alertes analyse ces arrêts sur 7 à 180 jours. Les services
+              d’un même serveur tombés ensemble comptent pour un seul arrêt. Indicateurs : nombre d’arrêts comparé à la période précédente,
+              durée cumulée, disponibilité moyenne du parc, durée médiane d’un arrêt, serveurs à arrêts répétés.{' '}
+              <strong className="text-text">Arrêts répétés</strong> : 3 arrêts ou plus en 7 jours sur un serveur (rouge s’ils tombent en
+              moins de 48 h) ; pour chacun, une frise, une analyse (motif commun, service seul ou tous ensemble, heure fixe, reprises
+              rapides ou lentes, arrêts qui se rapprochent) et des pistes de correction. Le calendrier montre un serveur par ligne et une
+              case par jour ; le graphique des heures révèle une tâche planifiée ou une sauvegarde ; les motifs classent les causes.
+              Détail de chaque arrêt en bas de page. Le motif est déduit des alertes ouvertes dans la demi-heure précédente (redémarrage du serveur,
               écran bleu, disque plein, erreur MariaDB…), à défaut l’état remonté par Windows. Recherche et export CSV pour le suivi client.
             </p>
             <p className="text-muted">

@@ -5,3 +5,6 @@ data/
 *.log
 *.tsbuildinfo
 dist-package/
+ssl/
+*.key
+*.pfx
