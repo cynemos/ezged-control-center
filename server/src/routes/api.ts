@@ -116,10 +116,9 @@ function summary(r: ServerRow) {
     pendingReboot: r.snapshot?.pendingReboot ?? false,
     versions: {
       // Version EzGED (v3.5, v4.2...) ; la révision (revision.txt) est donnée à part.
-      // À défaut de version lue sur le serveur, celle d'une révision connue (13469 : dernière v3.2).
+      // À défaut de version lue sur le serveur, celle d'une révision connue (13469 : v3.2).
       ezged: r.inventory?.versions?.ezgedVersion ? `v${r.inventory.versions.ezgedVersion}` : (ezgedFromRevision(r.inventory?.versions?.ezged)?.version ?? null),
       ezgedRevision: r.inventory?.versions?.ezged ?? null,
-      ezgedNote: ezgedFromRevision(r.inventory?.versions?.ezged)?.note ?? null,
       apache: r.inventory?.versions?.apache ?? null,
       php: r.inventory?.versions?.php ?? null,
       mariadb: r.inventory?.versions?.mariadb ?? null,
