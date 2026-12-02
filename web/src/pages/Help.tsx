@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect } from 'react';
 import { Link } from 'react-router';
 import { PageHeader, Pill } from '../components/ui';
 
@@ -56,6 +56,12 @@ const THRESHOLDS: [string, string, string][] = [
 ];
 
 export default function Help() {
+  // Lien direct vers un chapitre (/aide#voyants) : défilement une fois la page affichée.
+  useEffect(() => {
+    const id = decodeURIComponent(location.hash.slice(1));
+    if (id) document.getElementById(id)?.scrollIntoView({ block: 'start' });
+  }, []);
+
   return (
     <div className="space-y-5">
       <PageHeader title="Aide" subtitle="Utiliser la console, comprendre les voyants et les alertes, déployer et mettre à jour." />
@@ -65,7 +71,15 @@ export default function Help() {
           <ul className="space-y-0.5">
             {SECTIONS.map(([id, label]) => (
               <li key={id}>
-                <a href={`#${id}`} className="block rounded-md px-2.5 py-1.5 text-muted transition hover:bg-white/[0.04] hover:text-text">
+                <a
+                  href={`#${id}`}
+                  // La balise <base> fait pointer « #id » vers la racine du site : défilement fait ici, sans quitter la page.
+                  onClick={(e) => {
+                    e.preventDefault();
+                    document.getElementById(id)?.scrollIntoView({ block: 'start' });
+                    history.replaceState(history.state, '', `${location.pathname}${location.search}#${id}`);
+                  }}
+                  className="block rounded-md px-2.5 py-1.5 text-muted transition hover:bg-white/[0.04] hover:text-text">
                   {label}
                 </a>
               </li>
@@ -111,7 +125,9 @@ export default function Help() {
               <dd className="text-muted">
                 Vétusté du parc : âge estimé de chaque serveur (année de sortie du modèle ou de son processeur, à défaut date du BIOS), nombre par
                 modèle, par année et par fabricant. 8 ans et plus : à remplacer ; 5 à 7 ans : vieillissant. Numéro de série cliquable vers la
-                garantie Dell (date d&apos;expédition exacte).
+                garantie Dell (date d&apos;expédition exacte). Un clic sur un indicateur ou une barre filtre la liste des serveurs concernés
+                (second clic : filtre retiré). L&apos;encart « Disques en alerte critique » isole les serveurs dont un disque a une panne prédite
+                par SMART ou des erreurs disque dans le journal Système.
               </dd>
               <dt className="font-medium">Fiche serveur</dt>
               <dd className="text-muted">

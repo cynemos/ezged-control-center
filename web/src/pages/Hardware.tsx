@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router';
 import type { HardwareInfo, ServerSummary } from '../api';
 import { Card, PageHeader, Pill } from '../components/ui';
@@ -33,8 +33,18 @@ function AgePill({ age }: { age: number | null }) {
   return <Pill tone={c === 'old' ? 'crit' : c === 'aging' ? 'warn' : 'ok'}>{age} ans</Pill>;
 }
 
-/** Barres horizontales : une ligne par valeur avec son effectif. */
-function Bars({ rows, tone }: { rows: [string, number, string?][]; tone?: (label: string) => 'crit' | 'warn' | 'ok' | 'muted' | undefined }) {
+/** Barres horizontales : une ligne par valeur avec son effectif. Un clic filtre la liste des serveurs. */
+function Bars({
+  rows,
+  tone,
+  active,
+  onPick,
+}: {
+  rows: [string, number, string?][];
+  tone?: (label: string) => 'crit' | 'warn' | 'ok' | 'muted' | undefined;
+  active?: string | null;
+  onPick?: (label: string) => void;
+}) {
   const max = Math.max(1, ...rows.map(([, n]) => n));
   const color = { crit: 'text-crit', warn: 'text-warn', ok: 'text-ok', muted: 'text-muted' };
   return (
@@ -42,7 +52,12 @@ function Bars({ rows, tone }: { rows: [string, number, string?][]; tone?: (label
       {rows.map(([v, n, note]) => {
         const t = tone?.(v);
         return (
-          <li key={v} className="text-sm">
+          <li
+            key={v}
+            className={`-mx-2 cursor-pointer rounded-lg px-2 py-1 text-sm transition hover:bg-white/[0.04] ${active === v ? 'bg-white/[0.06] ring-1 ring-accent/40' : ''}`}
+            onClick={() => onPick?.(v)}
+            title="Voir les serveurs concernés"
+          >
             <div className="mb-1 flex items-baseline justify-between gap-3">
               <span className={`min-w-0 break-words ${t ? color[t] : ''}`}>
                 {v}
@@ -61,14 +76,39 @@ function Bars({ rows, tone }: { rows: [string, number, string?][]; tone?: (label
   );
 }
 
-function Stat({ n, label, tone }: { n: number | string; label: string; tone: 'ok' | 'warn' | 'crit' | 'muted' | 'text' }) {
+function Stat({
+  n,
+  label,
+  tone,
+  active,
+  onClick,
+}: {
+  n: number | string;
+  label: string;
+  tone: 'ok' | 'warn' | 'crit' | 'muted' | 'text';
+  active?: boolean;
+  onClick?: () => void;
+}) {
   const color = { ok: 'text-ok', warn: 'text-warn', crit: 'text-crit', muted: 'text-muted', text: 'text-text' }[tone];
   return (
-    <div className="glass animate-rise rounded-xl px-4 py-3">
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={!onClick}
+      title={onClick ? 'Voir les serveurs concernés' : undefined}
+      className={`glass animate-rise rounded-xl px-4 py-3 text-left transition enabled:hover:bg-white/[0.04] ${active ? 'ring-1 ring-accent/60' : ''}`}
+    >
       <div className={`text-3xl font-bold tabular-nums ${color}`}>{n}</div>
       <div className="text-xs text-muted">{label}</div>
-    </div>
+    </button>
   );
+}
+
+/** Filtre posé par un clic sur un indicateur ou une barre : clé unique, libellé affiché, test d'un serveur. */
+interface Pick {
+  key: string;
+  label: string;
+  test: (s: ServerSummary) => boolean;
 }
 
 function countBy<T>(items: T[], key: (t: T) => string): Map<string, number> {
@@ -87,6 +127,18 @@ export default function Hardware() {
   const { data, error } = usePoll<ServerSummary[]>('/api/servers', 300_000);
   const [vendor, setVendor] = useState('');
   const [q, setQ] = useState('');
+  const [pick, setPick] = useState<Pick | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  // Clic sur un indicateur : filtre la liste et la fait défiler à l'écran ; second clic, filtre retiré.
+  function choose(p: Pick) {
+    if (pick?.key === p.key) return setPick(null);
+    setPick(p);
+    setVendor('');
+    setQ('');
+    requestAnimationFrame(() => listRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  }
+  const ageBy = (c: Age): Pick => ({ key: `age:${c}`, label: AGE_LABEL[c], test: (s) => !s.hardware!.virtual && ageClass(s.hardware!.ageYears) === c });
 
   const all = data ?? [];
   const known = all.filter((s) => s.hardware);
@@ -108,7 +160,10 @@ export default function Hardware() {
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   const years = [...countBy(dated, (s) => String(s.hardware!.year)).entries()].sort((a, b) => Number(a[0]) - Number(b[0]));
 
+  const diskServers = all.filter((s) => s.diskAlerts?.length).sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+
   const rows = known
+    .filter((s) => !pick || pick.test(s))
     .filter((s) => !vendor || s.hardware!.vendor === vendor)
     .filter((s) => {
       const t = q.trim().toLowerCase();
@@ -135,18 +190,93 @@ export default function Hardware() {
       />
       {error && <p className="text-crit">{error}</p>}
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-        <Stat n={physical.length} label="serveurs physiques" tone="text" />
-        <Stat n={virtual.length} label="machines virtuelles" tone="muted" />
-        <Stat n={avgAge === null ? '—' : `${avgAge.toFixed(1)} ans`} label="âge moyen (physiques)" tone="text" />
-        <Stat n={byAge.get('old') ?? 0} label={AGE_LABEL.old} tone={(byAge.get('old') ?? 0) ? 'crit' : 'muted'} />
-        <Stat n={byAge.get('aging') ?? 0} label={AGE_LABEL.aging} tone={(byAge.get('aging') ?? 0) ? 'warn' : 'muted'} />
-        <Stat n={byAge.get('recent') ?? 0} label={AGE_LABEL.recent} tone={(byAge.get('recent') ?? 0) ? 'ok' : 'muted'} />
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">
+        <Stat
+          n={physical.length}
+          label="serveurs physiques"
+          tone="text"
+          active={pick?.key === 'physical'}
+          onClick={() => choose({ key: 'physical', label: 'serveurs physiques', test: (s) => !s.hardware!.virtual })}
+        />
+        <Stat
+          n={virtual.length}
+          label="machines virtuelles"
+          tone="muted"
+          active={pick?.key === 'virtual'}
+          onClick={() => choose({ key: 'virtual', label: 'machines virtuelles', test: (s) => s.hardware!.virtual })}
+        />
+        <Stat
+          n={avgAge === null ? '—' : `${avgAge.toFixed(1)} ans`}
+          label="âge moyen (physiques)"
+          tone="text"
+          active={pick?.key === 'dated'}
+          onClick={() =>
+            choose({ key: 'dated', label: 'serveurs physiques dont l’âge est connu', test: (s) => !s.hardware!.virtual && s.hardware!.ageYears !== null })
+          }
+        />
+        {(['old', 'aging', 'recent'] as const).map((c) => {
+          const n = byAge.get(c) ?? 0;
+          return (
+            <Stat
+              key={c}
+              n={n}
+              label={AGE_LABEL[c]}
+              tone={!n ? 'muted' : c === 'old' ? 'crit' : c === 'aging' ? 'warn' : 'ok'}
+              active={pick?.key === `age:${c}`}
+              onClick={() => choose(ageBy(c))}
+            />
+          );
+        })}
+        <Stat
+          n={diskServers.length}
+          label="disque en alerte critique"
+          tone={diskServers.length ? 'crit' : 'muted'}
+          active={pick?.key === 'disk'}
+          onClick={() => choose({ key: 'disk', label: 'disque en alerte critique', test: (s) => Boolean(s.diskAlerts?.length) })}
+        />
       </div>
+
+      <Card title="Disques en alerte critique" right={<span className="text-xs text-muted">panne prédite par SMART, erreurs disque du journal Système</span>}>
+        {!diskServers.length ? (
+          <p className="text-sm text-ok">{data ? 'Aucun serveur avec une alerte critique disque.' : 'Chargement…'}</p>
+        ) : (
+          <ul className="divide-y divide-white/[0.06]">
+            {diskServers.map((s) => (
+              <li key={s.id} className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 py-2.5 first:pt-0 last:pb-0">
+                <div className="min-w-0">
+                  <Link to={`/serveurs/${s.id}`} className="font-medium hover:text-accent">
+                    {s.name}
+                  </Link>
+                  <span className="ml-2 text-xs text-muted">{s.client ?? 'non affecté'}</span>
+                  {s.hardware && (
+                    <div className="text-xs text-muted">
+                      {s.hardware.vendor} {s.hardware.model}
+                      {s.hardware.ageYears !== null && !s.hardware.virtual && ` · ${s.hardware.ageYears} ans`}
+                      {s.hardware.serial && ` · ${s.hardware.serial}`}
+                    </div>
+                  )}
+                </div>
+                <ul className="min-w-0 space-y-0.5 text-sm sm:max-w-[60%] sm:text-right">
+                  {s.diskAlerts.map((a) => (
+                    <li key={a.rule} className="break-words">
+                      <span className="text-crit">{a.message}</span>
+                      <span className="ml-2 whitespace-nowrap text-xs text-muted">depuis le {dateOnly(a.openedAt)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         <Card title="Par modèle" right={<span className="text-xs text-muted">{physical.length} physiques</span>}>
-          <Bars rows={models} />
+          <Bars
+            rows={models}
+            active={pick?.key.startsWith('model:') ? pick.key.slice(6) : null}
+            onPick={(m) => choose({ key: `model:${m}`, label: `modèle ${m}`, test: (s) => !s.hardware!.virtual && s.hardware!.model === m })}
+          />
         </Card>
         <Card title="Par année de sortie">
           <Bars
@@ -155,17 +285,40 @@ export default function Hardware() {
               const a = new Date().getFullYear() - Number(y);
               return a >= OLD_YEARS ? 'crit' : a >= AGING_YEARS ? 'warn' : undefined;
             }}
+            active={pick?.key.startsWith('year:') ? pick.key.slice(5) : null}
+            onPick={(y) =>
+              choose({ key: `year:${y}`, label: `sortis en ${y}`, test: (s) => !s.hardware!.virtual && s.hardware!.ageYears !== null && String(s.hardware!.year) === y })
+            }
           />
         </Card>
         <Card title="Par fabricant">
-          <Bars rows={vendors} />
+          <Bars
+            rows={vendors}
+            active={pick?.key.startsWith('vendor:') ? pick.key.slice(7) : null}
+            onPick={(v) => choose({ key: `vendor:${v}`, label: `fabricant ${v}`, test: (s) => s.hardware!.vendor === v })}
+          />
           {(byAge.get('unknown') ?? 0) > 0 && (
-            <p className="mt-3 text-xs text-muted">{byAge.get('unknown')} serveur(s) physique(s) sans âge connu (modèle absent du catalogue, BIOS non remonté).</p>
+            <p className="mt-3 text-xs text-muted">
+              <button type="button" className="underline hover:text-text" onClick={() => choose(ageBy('unknown'))}>
+                {byAge.get('unknown')} serveur(s) physique(s) sans âge connu
+              </button>{' '}
+              (modèle absent du catalogue, BIOS non remonté).
+            </p>
           )}
         </Card>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
+      <div ref={listRef} className="flex scroll-mt-4 flex-wrap items-center gap-2">
+        {pick && (
+          <button
+            type="button"
+            onClick={() => setPick(null)}
+            className="rounded-full bg-accent/15 px-3 py-1 text-xs text-accent ring-1 ring-accent/40 hover:bg-accent/25"
+            title="Retirer le filtre"
+          >
+            {pick.label} ✕
+          </button>
+        )}
         <input placeholder="Rechercher serveur, client, modèle, n° de série…" value={q} onChange={(e) => setQ(e.target.value)} className="w-80 max-w-full" />
         <select value={vendor} onChange={(e) => setVendor(e.target.value)}>
           <option value="">Tous les fabricants</option>
@@ -209,6 +362,11 @@ export default function Hardware() {
                       {s.name}
                     </Link>
                     <div className="truncate text-[11px] text-muted">{s.client ?? 'non affecté'}</div>
+                    {s.diskAlerts?.length > 0 && (
+                      <div className="mt-0.5" title={s.diskAlerts.map((a) => a.message).join('\n')}>
+                        <Pill tone="crit">disque</Pill>
+                      </div>
+                    )}
                   </td>
                   <td>{h.vendor}</td>
                   <td className="whitespace-nowrap">

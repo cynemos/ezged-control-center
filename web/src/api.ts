@@ -73,6 +73,8 @@ export interface ServerSummary {
   diskFullDays: number | null;
   /** Matériel : fabricant, modèle, âge estimé (année de sortie du modèle, à défaut date du BIOS). */
   hardware: HardwareInfo | null;
+  /** Alertes critiques disque ouvertes : panne prédite par SMART, erreurs disque du journal Système. */
+  diskAlerts: { rule: string; message: string; openedAt: string }[];
 }
 
 export interface HardwareInfo {
