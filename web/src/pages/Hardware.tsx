@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react';
-import { Link } from 'react-router';
-import type { HardwareInfo, ServerSummary } from '../api';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useLocation } from 'react-router';
+import { api, type HardwareInfo, type ServerSummary } from '../api';
 import { Card, PageHeader, Pill } from '../components/ui';
 import { usePoll } from '../hooks';
 
@@ -124,11 +124,24 @@ const dellLink = (tag: string) => `https://www.dell.com/support/home/fr-fr/produ
 
 /** Page Matériel : vétusté du parc, nombre de serveurs par fabricant, modèle et âge. */
 export default function Hardware() {
-  const { data, error } = usePoll<ServerSummary[]>('/api/servers', 300_000);
+  const { data, error, reload } = usePoll<ServerSummary[]>('/api/servers', 300_000);
   const [vendor, setVendor] = useState('');
   const [q, setQ] = useState('');
   const [pick, setPick] = useState<Pick | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const risksRef = useRef<HTMLDivElement>(null);
+  const { hash } = useLocation();
+
+  // Arrivée depuis le bandeau orange (/materiel#risques) : la section des risques matériels à l'écran.
+  useEffect(() => {
+    if (hash === '#risques' && data) requestAnimationFrame(() => risksRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  }, [hash, Boolean(data)]);
+
+  // « Vu, masquer » : acquitte les alertes du serveur, qui quittent le bandeau orange mais restent ici.
+  async function hide(s: ServerSummary) {
+    await Promise.all(s.diskAlerts.filter((a) => !a.acked).map((a) => api(`/api/alerts/${a.id}/ack`, { method: 'POST' })));
+    await reload();
+  }
 
   // Clic sur un indicateur : filtre la liste et la fait défiler à l'écran ; second clic, filtre retiré.
   function choose(p: Pick) {
@@ -229,16 +242,20 @@ export default function Hardware() {
         })}
         <Stat
           n={diskServers.length}
-          label="disque en alerte critique"
+          label="risque matériel critique"
           tone={diskServers.length ? 'crit' : 'muted'}
           active={pick?.key === 'disk'}
-          onClick={() => choose({ key: 'disk', label: 'disque en alerte critique', test: (s) => Boolean(s.diskAlerts?.length) })}
+          onClick={() => choose({ key: 'disk', label: 'risque matériel critique', test: (s) => Boolean(s.diskAlerts?.length) })}
         />
       </div>
 
-      <Card title="Disques en alerte critique" right={<span className="text-xs text-muted">panne prédite par SMART, erreurs disque du journal Système</span>}>
+      <div ref={risksRef} id="risques" className="scroll-mt-28">
+      <Card
+        title="Risques matériels"
+        right={<span className="text-xs text-muted">panne prédite par SMART, blocs défectueux du journal Système, corruption MariaDB</span>}
+      >
         {!diskServers.length ? (
-          <p className="text-sm text-ok">{data ? 'Aucun serveur avec une alerte critique disque.' : 'Chargement…'}</p>
+          <p className="text-sm text-ok">{data ? 'Aucun risque matériel critique.' : 'Chargement…'}</p>
         ) : (
           <ul className="divide-y divide-white/[0.06]">
             {diskServers.map((s) => (
@@ -256,19 +273,33 @@ export default function Hardware() {
                     </div>
                   )}
                 </div>
-                <ul className="min-w-0 space-y-0.5 text-sm sm:max-w-[60%] sm:text-right">
-                  {s.diskAlerts.map((a) => (
-                    <li key={a.rule} className="break-words">
-                      <span className="text-crit">{a.message}</span>
-                      <span className="ml-2 whitespace-nowrap text-xs text-muted">depuis le {dateOnly(a.openedAt)}</span>
-                    </li>
-                  ))}
-                </ul>
+                <div className="min-w-0 space-y-1 text-sm sm:max-w-[65%] sm:text-right">
+                  <ul className="space-y-0.5">
+                    {s.diskAlerts.map((a) => (
+                      <li key={a.rule} className={`break-words ${a.acked ? 'opacity-60' : ''}`}>
+                        <span className="text-crit">{a.message}</span>
+                        <span className="ml-2 whitespace-nowrap text-xs text-muted">depuis le {dateOnly(a.openedAt)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  {s.diskAlerts.every((a) => a.acked) ? (
+                    <span className="text-xs text-muted">Vu : masqué du bandeau</span>
+                  ) : (
+                    <button
+                      onClick={() => void hide(s)}
+                      className="rounded-md border border-line px-2 py-0.5 text-xs text-muted hover:text-text"
+                      title="Acquitte ces alertes : elles quittent le bandeau orange et restent ici jusqu'à leur résolution."
+                    >
+                      Vu, masquer du bandeau
+                    </button>
+                  )}
+                </div>
               </li>
             ))}
           </ul>
         )}
       </Card>
+      </div>
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         <Card title="Par modèle" right={<span className="text-xs text-muted">{physical.length} physiques</span>}>

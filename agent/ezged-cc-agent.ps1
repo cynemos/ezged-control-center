@@ -15,7 +15,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '0.4.14'
+$AgentVersion = '0.4.15'
 $BaseDir = Split-Path -Parent $ConfigPath
 $LogFile = Join-Path $BaseDir 'agent.log'
 $StateFile = Join-Path $BaseDir 'state.json'
@@ -395,7 +395,8 @@ function Get-EventHealth {
   $diskEvents = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'disk'; Id = 7, 11, 51, 153, 157; Level = 1, 2, 3; StartTime = $since30 } -MaxEvents 3000 -ErrorAction SilentlyContinue)
   $byDisk = @{}
   foreach ($e in $diskEvents) {
-    $n = if ([string]$e.Message -match 'Harddisk(\d+)') { [int]$Matches[1] } else { -1 }
+    # \Device\HarddiskN (disk 7, 11, 51) ou "pour le disque N" / "for Disk N" (disk 153, 157).
+    $n = if ([string]$e.Message -match 'Harddisk(\d+)') { [int]$Matches[1] } elseif ([string]$e.Message -match '\b(?:disque|disk) (\d+)\b') { [int]$Matches[1] } else { -1 }
     if (-not $byDisk.ContainsKey($n)) { $byDisk[$n] = [ordered]@{ count = 0; count24h = 0; badBlocks = 0; lastAt = $null; firstAt = $null } }
     $d = $byDisk[$n]
     $d.count++

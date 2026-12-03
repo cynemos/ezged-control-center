@@ -213,10 +213,10 @@ export default function Help() {
               « Je m’en occupe » acquitte l’alerte et coupe les rappels ; le bandeau reste jusqu’au redémarrage du service.
             </p>
             <p className="text-muted">
-              <strong className="text-warn">Risque matériel</strong> : une ligne orange sous le bandeau liste les serveurs avec une alerte
-              critique sur un disque (blocs défectueux dans le journal Windows, panne prédite par SMART) ou une corruption MariaDB. La GED
-              tourne encore, mais des données sont menacées. « Vu, masquer » acquitte ces alertes : elles quittent le bandeau et restent sur
-              la fiche du serveur et la page Alertes jusqu’à leur résolution.
+              <strong className="text-warn">Risque matériel</strong> : une fine ligne orange sous le bandeau compte les serveurs avec une
+              alerte critique sur un disque (blocs défectueux dans le journal Windows, panne prédite par SMART) ou une corruption MariaDB. La
+              GED tourne encore, mais des données sont menacées. Un clic ouvre la section Risques matériels de la page Matériel, avec le
+              détail par serveur ; « Vu, masquer du bandeau » acquitte ces alertes, qui restent dans la section jusqu’à leur résolution.
             </p>
             <p className="text-muted">
               L’onglet <strong className="text-text">Arrêts GED</strong> de la page Alertes analyse ces arrêts sur 7 à 180 jours. Les services

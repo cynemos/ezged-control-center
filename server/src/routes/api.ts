@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { gedOutageHistory, gedOutages, hardwareRisks } from '../alerts.js';
+import { gedOutageHistory, gedOutages, hardwareRisks, isHardwareRiskRule } from '../alerts.js';
 import { createSession, newToken, requireUser, safeEqual, SESSION_COOKIE, sha256, verifyTotp } from '../auth.js';
 import { launcherScript } from '../deploy.js';
 import { syncTeamViewer, tvStatus } from '../teamviewer.js';
@@ -37,7 +37,7 @@ interface ServerRow {
   inventory_at: Date | null;
   crit: number;
   warn: number;
-  open_rules: { rule: string; severity: 'warning' | 'critical'; message: string; opened_at: string }[] | null;
+  open_rules: { id: number; rule: string; severity: 'warning' | 'critical'; message: string; opened_at: string; acked: boolean }[] | null;
   disk_full_days: number | null;
 }
 
@@ -83,7 +83,7 @@ const SERVER_SELECT = `
          s.enrolled_at, s.last_seen, s.last_ip, s.agent_version, s.snapshot, s.inventory, s.inventory_at, s.disk_full_days,
          (SELECT count(*)::int FROM alerts a WHERE a.server_id = s.id AND a.closed_at IS NULL AND a.severity = 'critical') AS crit,
          (SELECT count(*)::int FROM alerts a WHERE a.server_id = s.id AND a.closed_at IS NULL AND a.severity = 'warning') AS warn,
-         (SELECT json_agg(json_build_object('rule', a.rule, 'severity', a.severity, 'message', a.message, 'opened_at', a.opened_at)) FROM alerts a
+         (SELECT json_agg(json_build_object('id', a.id, 'rule', a.rule, 'severity', a.severity, 'message', a.message, 'opened_at', a.opened_at, 'acked', a.acked)) FROM alerts a
            WHERE a.server_id = s.id AND a.closed_at IS NULL) AS open_rules
     FROM servers s LEFT JOIN clients c ON c.id = s.client_id`;
 
@@ -144,10 +144,10 @@ function summary(r: ServerRow) {
     diskFullDays: r.disk_full_days === null ? null : Math.round(r.disk_full_days),
     // Fabricant, modèle et âge estimé (page Matériel).
     hardware: hardwareInfo(r.inventory),
-    // Alertes critiques disque ouvertes (SMART, erreurs disque du journal Système) : encart de la page Matériel.
+    // Risques matériels ouverts (SMART, erreurs disque du journal Système, corruption MariaDB) : section de la page Matériel.
     diskAlerts: (r.open_rules ?? [])
-      .filter((a) => a.severity === 'critical' && (a.rule.startsWith('smart:') || a.rule === 'event:disk'))
-      .map((a) => ({ rule: a.rule, message: a.message, openedAt: a.opened_at })),
+      .filter((a) => a.severity === 'critical' && isHardwareRiskRule(a.rule))
+      .map((a) => ({ id: a.id, rule: a.rule, message: a.message, openedAt: a.opened_at, acked: a.acked })),
     rustdeskId: r.rustdesk_id,
     teamviewerId: r.snapshot?.teamviewerId ? String(r.snapshot.teamviewerId).replace(/\D/g, '').slice(0, 15) || null : null,
     agentVersion: r.agent_version,
