@@ -406,6 +406,46 @@ export async function gedOutages(db: Db): Promise<Outage[]> {
   return [...by.values()];
 }
 
+/** Alertes matérielles critiques affichées en orange dans le bandeau : disque (journal Windows, SMART), corruption MariaDB. */
+export function isHardwareRiskRule(rule: string): boolean {
+  return rule.startsWith('event:disk') || rule.startsWith('smart:') || rule === 'log:mariadb';
+}
+
+export interface HardwareRisk {
+  id: string;
+  name: string;
+  client: string | null;
+  alerts: { alertId: number; rule: string; message: string; since: string }[];
+}
+
+/** Alertes matérielles critiques ouvertes et non masquées (acquittées), regroupées par serveur. */
+export async function hardwareRisks(db: Db): Promise<HardwareRisk[]> {
+  const rows = await db.query<{
+    id: number;
+    server_id: string;
+    name: string;
+    client: string | null;
+    rule: string;
+    message: string;
+    opened_at: Date;
+  }>(
+    `SELECT a.id, a.server_id, COALESCE(s.display_name, s.hostname) AS name, c.name AS client,
+            a.rule, a.message, a.opened_at
+       FROM alerts a JOIN servers s ON s.id = a.server_id LEFT JOIN clients c ON c.id = s.client_id
+      WHERE a.closed_at IS NULL AND a.severity = 'critical' AND NOT a.acked
+        AND (a.rule LIKE 'event:disk%' OR a.rule LIKE 'smart:%' OR a.rule = 'log:mariadb')
+      ORDER BY a.opened_at`,
+  );
+  const by = new Map<string, HardwareRisk>();
+  for (const r of rows) {
+    if (!isHardwareRiskRule(r.rule)) continue;
+    let h = by.get(r.server_id);
+    if (!h) by.set(r.server_id, (h = { id: r.server_id, name: r.name, client: r.client, alerts: [] }));
+    h.alerts.push({ alertId: r.id, rule: r.rule, message: r.message, since: new Date(r.opened_at).toISOString() });
+  }
+  return [...by.values()];
+}
+
 /** Rappel horaire des services GED toujours arrêtés, tant que l'alerte n'est pas acquittée. */
 export async function remindGedOutages(db: Db, log: Log) {
   const due = await db.query<OpenAlert & { server_id: string; opened_at: Date }>(

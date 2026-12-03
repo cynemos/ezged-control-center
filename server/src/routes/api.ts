@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { gedOutageHistory, gedOutages } from '../alerts.js';
+import { gedOutageHistory, gedOutages, hardwareRisks } from '../alerts.js';
 import { createSession, newToken, requireUser, safeEqual, SESSION_COOKIE, sha256, verifyTotp } from '../auth.js';
 import { launcherScript } from '../deploy.js';
 import { syncTeamViewer, tvStatus } from '../teamviewer.js';
@@ -322,7 +322,11 @@ export function apiRoutes(app: FastifyInstance, db: Db) {
     });
 
     // Bandeau « GED hors service » : serveurs dont Apache, EzGED ou MySQL est arrêté.
-    priv.get('/api/outages', async () => ({ outages: await gedOutages(db), notifications: notifyChannels() }));
+    priv.get('/api/outages', async () => ({
+      outages: await gedOutages(db),
+      hardware: await hardwareRisks(db),
+      notifications: notifyChannels(),
+    }));
 
     // Historique des arrêts d'Apache, EzGED ou MySQL (page Alertes, onglet « Arrêts GED »).
     priv.get<{ Querystring: { days?: string } }>('/api/outages/history', async (req) => {
