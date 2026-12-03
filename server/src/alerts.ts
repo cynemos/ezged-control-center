@@ -15,6 +15,9 @@ export interface Finding {
 }
 
 // Seuils d'alerte. À ajuster selon le parc.
+/** Lignes d'erreur MariaDB qui signalent un risque de perte de données. */
+const MARIADB_CRITICAL = /corrupt|failed read|marked as crashed|Assertion failure|Operating system error|Tablespace .* (is )?missing/i;
+
 export const THRESHOLDS = {
   diskWarnPct: 90,
   diskCritPct: 95,
@@ -196,8 +199,21 @@ export function evaluate(snap: Snapshot, inv: Inventory | null, recentCpu: numbe
   }
 
   const dbLog = snap.logs?.mariadb;
-  if (dbLog && dbLog.errors > 0)
-    out.push({ rule: 'log:mariadb', severity: 'warning', message: `MariaDB : ${dbLog.errors} erreur(s) en 24 h – ${dbLog.last ?? ''}`.slice(0, 300) });
+  if (dbLog && dbLog.errors > 0) {
+    // Corruption InnoDB, lecture disque en échec, table plantée : risque de perte de données
+    // et de dump incomplet, donc critique. Les anciens agents n'envoient que la dernière ligne.
+    const critLine = dbLog.criticalLast ?? (MARIADB_CRITICAL.test(dbLog.last ?? '') ? dbLog.last : null);
+    if (critLine) {
+      const grave = dbLog.critical ? `, dont ${dbLog.critical} grave(s)` : '';
+      out.push({
+        rule: 'log:mariadb',
+        severity: 'critical',
+        message: `MariaDB : ${dbLog.errors} erreur(s) en 24 h${grave} (corruption ou lecture disque) – ${critLine}`.slice(0, 300),
+      });
+    }
+    else
+      out.push({ rule: 'log:mariadb', severity: 'warning', message: `MariaDB : ${dbLog.errors} erreur(s) en 24 h – ${dbLog.last ?? ''}`.slice(0, 300) });
+  }
 
   for (const [name, q] of Object.entries(snap.queues ?? {})) {
     if (q.oldestMin !== null && q.oldestMin >= THRESHOLDS.queueWarnMinutes)

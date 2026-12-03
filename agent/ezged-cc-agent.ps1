@@ -15,7 +15,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '0.4.12'
+$AgentVersion = '0.4.13'
 $BaseDir = Split-Path -Parent $ConfigPath
 $LogFile = Join-Path $BaseDir 'agent.log'
 $StateFile = Join-Path $BaseDir 'state.json'
@@ -557,19 +557,25 @@ function Get-LogErrors {
   }
 
   # MariaDB : 2026-11-18 14:00:00 0 [ERROR] ...  (fichier <hote>.err du dossier data)
+  $MariaDbCriticalPattern = 'corrupt|failed read|marked as crashed|Assertion failure|Operating system error|Tablespace .* (is )?missing'
   $err = Get-ChildItem -Path (Join-Path $Root 'mysql\data') -Filter '*.err' -File -ErrorAction SilentlyContinue |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
   if ($err) {
     $count = 0; $lastLine = $null; $lastAt = $null
+    # Erreurs graves (corruption, lecture disque en échec, table plantée) : comptées à part
+    # pour qu'une erreur bénigne plus récente ne les masque pas.
+    $critCount = 0; $critLine = $null
     foreach ($line in (Read-FileTail $err.FullName)) {
       if ($line -notmatch '^(\d{4}-\d{2}-\d{2}\s+\d{1,2}:\d{2}:\d{2}).*\[ERROR\]') { continue }
       $at = [datetime]::MinValue
       if (-not [datetime]::TryParse($Matches[1], $inv, 'AllowWhiteSpaces', [ref]$at)) { continue }
       if ($at -lt $since) { continue }
       $count++; $lastLine = $line; $lastAt = $at
+      if ($line -match $MariaDbCriticalPattern) { $critCount++; $critLine = $line }
     }
     if ($lastLine -and $lastLine.Length -gt 200) { $lastLine = $lastLine.Substring(0, 200) }
-    $result.mariadb = [ordered]@{ file = $err.FullName; errors = $count; lastAt = ConvertTo-IsoDate $lastAt; last = $lastLine }
+    if ($critLine -and $critLine.Length -gt 200) { $critLine = $critLine.Substring(0, 200) }
+    $result.mariadb = [ordered]@{ file = $err.FullName; errors = $count; lastAt = ConvertTo-IsoDate $lastAt; last = $lastLine; critical = $critCount; criticalLast = $critLine }
   }
   return $result
 }

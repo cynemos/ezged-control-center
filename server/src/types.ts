@@ -106,7 +106,7 @@ export interface Snapshot {
   /** Disques physiques : SMART (predictFailure) et état Windows (2012+). null = non exposé (RAID, VM). */
   disksHealth?: { model: string; sizeGB: number; status: string; predictFailure: boolean | null; health: string | null; operational: string | null }[];
   /** Erreurs des dernières 24 h dans les journaux Apache et MariaDB. */
-  logs?: Record<string, { file: string; errors: number; lastAt: string | null; last: string | null }> | null;
+  logs?: Record<string, { file: string; errors: number; lastAt: string | null; last: string | null; critical?: number; criticalLast?: string | null }> | null;
   /** Processus des services surveillés (somme par exécutable). cpuPct null au premier rapport. */
   processes?: ProcessInfo[];
   /** Santé de l'agent lui-même. */
