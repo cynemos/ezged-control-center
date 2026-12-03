@@ -8,3 +8,6 @@ dist-package/
 ssl/
 *.key
 *.pfx
+
+# Vidéo de présentation : sources, données de démo et rendu (hors dépôt)
+presentation/
