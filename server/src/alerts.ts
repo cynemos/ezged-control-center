@@ -55,6 +55,12 @@ function mb(bytes: number): string {
   return `${(bytes / 1_048_576).toFixed(1)} Mo`;
 }
 
+function frDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString('fr-FR', { timeZone: 'Europe/Paris', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
 function duration(minutes: number): string {
   if (minutes < 120) return `${Math.round(minutes)} min`;
   if (minutes < 2880) return `${Math.round(minutes / 60)} h`;
@@ -181,7 +187,23 @@ export function evaluate(snap: Snapshot, inv: Inventory | null, recentCpu: numbe
       out.push({ rule: 'event:bugcheck', severity: 'critical', message: `Écran bleu (BugCheck) : ${ev.bugchecks} sur ${ev.hours} h` });
     if (ev.shutdowns > 0)
       out.push({ rule: 'event:shutdown', severity: 'warning', message: `Arrêt inattendu du serveur : ${ev.shutdowns} sur ${ev.hours} h` });
-    if (ev.diskErrors > 0)
+    if (ev.disks?.length) {
+      // Par disque, sur 30 jours. Critique dès qu'un bloc défectueux est signalé (Disk 7), même si
+      // SMART annonce encore « Healthy », ou s'il y a d'autres erreurs d'E/S dans les dernières 24 h ;
+      // avertissement sinon (erreurs d'E/S plus anciennes).
+      for (const d of ev.disks) {
+        if (d.count <= 0) continue;
+        const what = d.badBlocks > 0 ? `${d.badBlocks} bloc(s) défectueux` : `${d.count} erreur(s) d'E/S`;
+        const since = d.firstAt ? ` depuis le ${frDate(d.firstAt)}` : '';
+        const last = d.lastAt ? `, dernière le ${frDate(d.lastAt)}` : '';
+        const absent = d.present === false ? ' (disque absent actuellement : USB ou sauvegarde ?)' : '';
+        out.push({
+          rule: `event:disk:${d.disk}`,
+          severity: d.badBlocks > 0 || d.count24h > 0 ? 'critical' : 'warning',
+          message: `Disque ${d.disk} : ${what} sur 30 j${since}${last}${absent}`.slice(0, 300),
+        });
+      }
+    } else if (ev.diskErrors > 0)
       out.push({ rule: 'event:disk', severity: 'critical', message: `Erreurs disque dans le journal Système : ${ev.diskErrors} sur ${ev.hours} h` });
     if (ev.ntfsErrors > 0)
       out.push({ rule: 'event:ntfs', severity: 'warning', message: `Erreurs NTFS (système de fichiers) : ${ev.ntfsErrors} sur ${ev.hours} h` });

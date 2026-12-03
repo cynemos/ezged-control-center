@@ -15,7 +15,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '0.4.13'
+$AgentVersion = '0.4.14'
 $BaseDir = Split-Path -Parent $ConfigPath
 $LogFile = Join-Path $BaseDir 'agent.log'
 $StateFile = Join-Path $BaseDir 'state.json'
@@ -362,12 +362,12 @@ function Get-VeeamState {
 
 # Journal Systeme des dernieres 24 h : signes avant-coureurs de panne materielle ou d'instabilite.
 #   EventLog 6008 = arret inattendu ; WER-SystemErrorReporting 1001 = ecran bleu (BugCheck) ;
-#   disk 7/51/153/157 = secteur defectueux, erreur de pagination, nouvelle tentative d'E/S, disque retire ;
+#   disk 7/11/51/153/157 = secteur defectueux, erreur du controleur, erreur de pagination, nouvelle tentative d'E/S, disque retire ;
 #   Ntfs 55/98/137 = corruption du systeme de fichiers.
 function Get-EventHealth {
   $since = (Get-Date).AddHours(-24)
   # Niveaux 1-3 seulement (critique, erreur, avertissement) : Ntfs 98 existe aussi en information ("volume sain").
-  $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 6008, 1001, 7, 51, 153, 157, 55, 98, 137; Level = 1, 2, 3; StartTime = $since } -MaxEvents 500 -ErrorAction SilentlyContinue)
+  $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 6008, 1001, 7, 11, 51, 153, 157, 55, 98, 137; Level = 1, 2, 3; StartTime = $since } -MaxEvents 500 -ErrorAction SilentlyContinue)
   $kinds = @{ shutdown = 0; bugcheck = 0; disk = 0; ntfs = 0 }
   $last = @()
   foreach ($e in $events) {
@@ -375,7 +375,7 @@ function Get-EventHealth {
     $kind = $null
     if ($e.Id -eq 6008 -and $p -eq 'EventLog') { $kind = 'shutdown' }
     elseif ($e.Id -eq 1001 -and $p -match 'WER-SystemErrorReporting|BugCheck') { $kind = 'bugcheck' }
-    elseif ($p -eq 'disk' -and $e.Id -in 7, 51, 153, 157) { $kind = 'disk' }
+    elseif ($p -eq 'disk' -and $e.Id -in 7, 11, 51, 153, 157) { $kind = 'disk' }
     elseif ($p -match 'Ntfs' -and $e.Id -in 55, 98, 137) { $kind = 'ntfs' }
     if (-not $kind) { continue }
     $kinds[$kind]++
@@ -385,6 +385,37 @@ function Get-EventHealth {
       $last += [ordered]@{ at = ConvertTo-IsoDate $e.TimeCreated; kind = $kind; source = $p; id = $e.Id; message = $msg }
     }
   }
+  # Erreurs disque sur 30 jours, par disque (\Device\HarddiskN = numero Get-Disk) : un disque USB de
+  # sauvegarde branche par intermittence ou une degradation lente echappent a la fenetre de 24 h.
+  $disks = @()
+  $since30 = (Get-Date).AddDays(-30)
+  # Get-Disk absent avant Windows 2012 : present reste alors inconnu.
+  $present = $null
+  try { $present = @(Get-Disk -ErrorAction Stop | ForEach-Object { [int]$_.Number }) } catch { }
+  $diskEvents = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'disk'; Id = 7, 11, 51, 153, 157; Level = 1, 2, 3; StartTime = $since30 } -MaxEvents 3000 -ErrorAction SilentlyContinue)
+  $byDisk = @{}
+  foreach ($e in $diskEvents) {
+    $n = if ([string]$e.Message -match 'Harddisk(\d+)') { [int]$Matches[1] } else { -1 }
+    if (-not $byDisk.ContainsKey($n)) { $byDisk[$n] = [ordered]@{ count = 0; count24h = 0; badBlocks = 0; lastAt = $null; firstAt = $null } }
+    $d = $byDisk[$n]
+    $d.count++
+    if ($e.TimeCreated -ge $since) { $d.count24h++ }
+    if ($e.Id -eq 7) { $d.badBlocks++ }
+    if (-not $d.lastAt -or $e.TimeCreated -gt $d.lastAt) { $d.lastAt = $e.TimeCreated }
+    if (-not $d.firstAt -or $e.TimeCreated -lt $d.firstAt) { $d.firstAt = $e.TimeCreated }
+  }
+  foreach ($n in ($byDisk.Keys | Sort-Object)) {
+    $d = $byDisk[$n]
+    $disks += [ordered]@{
+      disk      = if ($n -ge 0) { "Harddisk$n" } else { 'inconnu' }
+      present   = if ($n -ge 0 -and $null -ne $present) { $present -contains $n } else { $null }
+      count     = $d.count
+      count24h  = $d.count24h
+      badBlocks = $d.badBlocks
+      firstAt   = ConvertTo-IsoDate $d.firstAt
+      lastAt    = ConvertTo-IsoDate $d.lastAt
+    }
+  }
   return [ordered]@{
     hours     = 24
     shutdowns = $kinds.shutdown
@@ -392,6 +423,7 @@ function Get-EventHealth {
     diskErrors = $kinds.disk
     ntfsErrors = $kinds.ntfs
     last      = $last
+    disks     = $disks
   }
 }
 

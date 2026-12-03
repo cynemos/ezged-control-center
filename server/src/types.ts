@@ -102,6 +102,8 @@ export interface Snapshot {
     diskErrors: number;
     ntfsErrors: number;
     last: { at: string; kind: string; source: string; id: number; message: string }[];
+    /** Erreurs disque sur 30 jours, par disque (agent 0.4.14+). present = disque visible actuellement. */
+    disks?: { disk: string; present: boolean | null; count: number; count24h: number; badBlocks: number; firstAt: string | null; lastAt: string | null }[];
   } | null;
   /** Disques physiques : SMART (predictFailure) et état Windows (2012+). null = non exposé (RAID, VM). */
   disksHealth?: { model: string; sizeGB: number; status: string; predictFailure: boolean | null; health: string | null; operational: string | null }[];
