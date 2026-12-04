@@ -93,6 +93,8 @@ export interface Snapshot {
     /** Taille du dump précédent, pour repérer un dump tronqué. */
     prevSizeBytes?: number | null;
     ageHours: number | null;
+    /** Contrôle de lecture du dernier dump (agent 0.4.16+). ok null = non vérifiable ou en cours d'écriture. */
+    integrity?: { ok: boolean | null; detail: string } | null;
   };
   /** Journal Système des dernières 24 h. */
   events?: {
@@ -106,7 +108,33 @@ export interface Snapshot {
     disks?: { disk: string; present: boolean | null; count: number; count24h: number; badBlocks: number; firstAt: string | null; lastAt: string | null }[];
   } | null;
   /** Disques physiques : SMART (predictFailure) et état Windows (2012+). null = non exposé (RAID, VM). */
-  disksHealth?: { model: string; sizeGB: number; status: string; predictFailure: boolean | null; health: string | null; operational: string | null }[];
+  disksHealth?: {
+    model: string;
+    sizeGB: number;
+    status: string;
+    predictFailure: boolean | null;
+    health: string | null;
+    operational: string | null;
+    /** Agent 0.4.16+ : numéro Windows, n° de série, bus (SATA, SAS, RAID, USB…), HDD/SSD et compteurs de fiabilité. */
+    index?: number;
+    serial?: string | null;
+    busType?: string | null;
+    mediaType?: string | null;
+    powerOnHours?: number | null;
+    temperatureC?: number | null;
+    /** Usure SSD en % (0 = neuf). */
+    wear?: number | null;
+  }[];
+  /** RAID (agent 0.4.16+) : contrôleurs, disques virtuels Storage Spaces, erreurs des pilotes RAID sur 7 jours. */
+  raid?: {
+    controllers: { name: string; status: string; driver: string }[];
+    virtualDisks: { name: string; resiliency: string; health: string; operational: string }[];
+    errors7d: number;
+    errors24h: number;
+    lastAt: string | null;
+    lastSource: string | null;
+    lastMessage: string | null;
+  } | null;
   /** Erreurs des dernières 24 h dans les journaux Apache et MariaDB. */
   logs?: Record<string, { file: string; errors: number; lastAt: string | null; last: string | null; critical?: number; criticalLast?: string | null }> | null;
   /** Processus des services surveillés (somme par exécutable). cpuPct null au premier rapport. */

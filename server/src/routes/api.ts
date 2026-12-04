@@ -48,7 +48,7 @@ type Light = 'ok' | 'warning' | 'critical' | 'na';
 const HEALTH_GROUPS: { key: string; label: string; prefixes: string[] }[] = [
   { key: 'agent', label: 'Agent', prefixes: ['offline', 'agent:'] },
   { key: 'system', label: 'Système', prefixes: ['cpu', 'mem', 'disk:', 'diskfull'] },
-  { key: 'hardware', label: 'Matériel', prefixes: ['event:', 'smart:'] },
+  { key: 'hardware', label: 'Matériel', prefixes: ['event:', 'smart:', 'raid:'] },
   { key: 'services', label: 'Services', prefixes: ['service:', 'restart:', 'db', 'log:'] },
   { key: 'web', label: 'Web', prefixes: ['http', 'web', 'apache:'] },
   { key: 'queues', label: 'Files', prefixes: ['queue:'] },

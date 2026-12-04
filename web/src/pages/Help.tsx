@@ -16,7 +16,7 @@ const SECTIONS = [
 
 function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
-    <section id={id} className="glass scroll-mt-24 animate-rise rounded-xl p-5">
+    <section id={id} className="glass animate-rise rounded-xl p-5">
       <h2 className="mb-3 flex items-center gap-2 text-base font-semibold">
         <span className="h-4 w-1 rounded-full bg-gradient-to-b from-accent to-accent-2" />
         {title}
@@ -33,11 +33,11 @@ function Cmd({ children }: { children: string }) {
 const LIGHTS: [string, string][] = [
   ['Agent', 'L’agent ne remonte plus (serveur hors ligne, tâche planifiée arrêtée), collecte trop lente ou en erreur.'],
   ['Système', 'Processeur, mémoire ou disque saturés, ou disque qui sera plein d’après la tendance des 7 derniers jours.'],
-  ['Matériel', 'Journal Windows : erreurs disque, NTFS, écran bleu, arrêt inattendu, état SMART dégradé.'],
+  ['Matériel', 'Journal Windows : erreurs disque, NTFS, écran bleu, arrêt inattendu ; état SMART dégradé, disque vieillissant ou trop chaud, SSD usé ; RAID dégradé ou erreurs du pilote RAID.'],
   ['Services', 'Apache2.4, EzGED ou MySQL arrêtés ou redémarrés récemment, MariaDB injoignable, erreurs dans ses journaux.'],
   ['Web', 'Le démon EzGED ou le site Apache ne répond pas, ou renvoie une erreur.'],
   ['Files', 'Fichiers bloqués dans une file de traitement EzGED (OCR, import…) depuis plus d’une heure.'],
-  ['Dump', 'Sauvegarde MariaDB absente, trop ancienne ou anormalement petite.'],
+  ['Dump', 'Sauvegarde MariaDB absente, trop ancienne, anormalement petite, ou illisible (archive tronquée, fichier vide, export SQL interrompu).'],
   ['Veeam', 'Sauvegarde Veeam en échec, trop ancienne ou service arrêté.'],
   ['SSL', 'Certificat Apache qui expire bientôt.'],
 ];
@@ -49,6 +49,12 @@ const THRESHOLDS: [string, string, string][] = [
   ['Processeur (moyenne 5 mesures)', '≥ 90 %', '—'],
   ['Dump MariaDB', '> 26 h', '> 50 h'],
   ['Dump plus petit que le précédent', '< 50 %', '—'],
+  ['Dump illisible (zip tronqué, fichier vide, export interrompu)', '—', 'dès le contrôle'],
+  ['Disque sous tension', '≥ 40 000 h (≥ 20 000 h pour un disque de bureau)', '—'],
+  ['Température disque', '≥ 55 °C', '—'],
+  ['Usure SSD', '≥ 80 %', '≥ 95 %'],
+  ['RAID : disque virtuel, contrôleur', 'dégradé', 'en panne'],
+  ['RAID : erreurs du pilote (7 jours)', 'plus anciennes que 24 h', 'dans les 24 h'],
   ['Veeam', '> 74 h', '> 98 h'],
   ['File de traitement', 'plus ancien > 1 h', '—'],
   ['Certificat SSL', '≤ 15 jours', '≤ 3 jours'],
@@ -67,7 +73,7 @@ export default function Help() {
       <PageHeader title="Aide" subtitle="Utiliser la console, comprendre les voyants et les alertes, déployer et mettre à jour." />
 
       <div className="grid gap-5 lg:grid-cols-[220px_minmax(0,1fr)]">
-        <nav className="glass h-max rounded-xl p-3 text-sm lg:sticky lg:top-24">
+        <nav className="glass h-max rounded-xl p-3 text-sm lg:sticky lg:top-[calc(var(--header-h,6rem)+1rem)]">
           <ul className="space-y-0.5">
             {SECTIONS.map(([id, label]) => (
               <li key={id}>
@@ -214,7 +220,7 @@ export default function Help() {
             </p>
             <p className="text-muted">
               <strong className="text-warn">Risque matériel</strong> : une fine ligne orange sous le bandeau compte les serveurs avec une
-              alerte critique sur un disque (blocs défectueux dans le journal Windows, panne prédite par SMART) ou une corruption MariaDB. La
+              alerte critique sur un disque (blocs défectueux dans le journal Windows, panne prédite par SMART, SSD en fin de vie), un RAID en panne ou une corruption MariaDB. La
               GED tourne encore, mais des données sont menacées. Un clic ouvre la section Risques matériels de la page Matériel, avec le
               détail par serveur ; « Vu, masquer du bandeau » acquitte ces alertes, qui restent dans la section jusqu’à leur résolution.
             </p>

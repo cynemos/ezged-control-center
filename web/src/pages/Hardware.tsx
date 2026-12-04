@@ -249,10 +249,10 @@ export default function Hardware() {
         />
       </div>
 
-      <div ref={risksRef} id="risques" className="scroll-mt-28">
+      <div ref={risksRef} id="risques">
       <Card
         title="Risques matériels"
-        right={<span className="text-xs text-muted">panne prédite par SMART, blocs défectueux du journal Système, corruption MariaDB</span>}
+        right={<span className="text-xs text-muted">panne prédite par SMART, blocs défectueux du journal Système, RAID, corruption MariaDB</span>}
       >
         {!diskServers.length ? (
           <p className="text-sm text-ok">{data ? 'Aucun risque matériel critique.' : 'Chargement…'}</p>

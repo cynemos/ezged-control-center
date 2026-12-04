@@ -16,6 +16,19 @@ import ToDeploy, { ToDeployCount } from './pages/ToDeploy';
 import Ssl from './pages/Ssl';
 import Versions from './pages/Versions';
 
+// Hauteur de l'en-tête collant (bandeaux compris) dans --header-h : les ancres (#section) et les
+// menus collants se placent dessous au lieu d'être masqués quand un bandeau d'alerte s'affiche.
+let headerObserver: ResizeObserver | null = null;
+function trackHeaderHeight(el: HTMLElement | null) {
+  headerObserver?.disconnect();
+  headerObserver = null;
+  if (!el) return;
+  const set = () => document.documentElement.style.setProperty('--header-h', `${el.offsetHeight}px`);
+  set();
+  headerObserver = new ResizeObserver(set);
+  headerObserver.observe(el);
+}
+
 const NAV = [
   ['/', 'Parc'],
   ['/versions', 'Versions'],
@@ -71,7 +84,7 @@ export default function App() {
 
   return (
     <div className="flex min-h-screen flex-col">
-      <header className="sticky top-0 z-20 border-b border-line/70 bg-bg/70 backdrop-blur-xl">
+      <header ref={trackHeaderHeight} className="sticky top-0 z-20 border-b border-line/70 bg-bg/70 backdrop-blur-xl">
         <div className="mx-auto flex max-w-[1500px] flex-wrap items-center gap-x-6 gap-y-2 px-4 py-2.5">
           <NavLink to="/" className="flex items-center gap-2.5">
             <Logo />

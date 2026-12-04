@@ -7,6 +7,18 @@ import { Button, Card, Gauge, HealthLights, Kv, Pill, Ring, STATUS_HEX, Segmente
 import { ago, bytes, dateTime, hours } from '../format';
 import { usePoll } from '../hooks';
 
+/** Heures sous tension, température et usure SSD d'un disque (agent 0.4.16+), quand Windows les expose. */
+function diskDetails(d: any): string {
+  return [
+    d.powerOnHours ? `${d.powerOnHours.toLocaleString('fr-FR')} h (${(d.powerOnHours / 8766).toFixed(1).replace('.', ',')} ans)` : null,
+    d.temperatureC ? `${d.temperatureC} °C` : null,
+    d.wear !== null && d.wear !== undefined ? `usure ${d.wear} %` : null,
+    /raid/i.test(d.busType ?? '') ? 'derrière RAID' : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 // Libellés de l'historique des versions.
 const COMPONENT: Record<string, string> = {
   ezgedVersion: 'EzGED',
@@ -283,7 +295,7 @@ export default function Server() {
         </Card>
 
         <Card title="Matériel et journaux" right={<span className="text-xs text-muted">24 dernières heures</span>}>
-          {snap.events || snap.disksHealth || snap.logs ? (
+          {snap.events || snap.disksHealth || snap.logs || snap.raid ? (
             <div className="space-y-3 text-sm">
               {snap.events && (
                 <Kv
@@ -311,8 +323,9 @@ export default function Server() {
                     const warn = /warning/i.test(d.health ?? '') || (d.status && !/^ok$/i.test(d.status));
                     return (
                       <li key={i} className="flex items-center justify-between gap-2">
-                        <span className="truncate" title={d.model}>
+                        <span className="min-w-0 truncate" title={[d.model, d.serial && `n° ${d.serial}`, d.busType].filter(Boolean).join(' · ')}>
                           {d.model} <span className="text-xs text-muted">{d.sizeGB} Go</span>
+                          {diskDetails(d) && <span className="text-xs text-muted"> · {diskDetails(d)}</span>}
                         </span>
                         <Pill tone={bad ? 'crit' : warn ? 'warn' : 'ok'}>
                           {d.predictFailure === true ? 'panne prédite' : d.health ?? d.status}
@@ -322,6 +335,35 @@ export default function Server() {
                     );
                   })}
                 </ul>
+              )}
+              {snap.raid && (snap.raid.controllers?.length > 0 || snap.raid.virtualDisks?.length > 0 || snap.raid.errors7d > 0) && (
+                <div className="space-y-1 border-t border-line pt-2">
+                  {snap.raid.controllers?.map((c: any) => (
+                    <div key={c.name} className="flex items-center justify-between gap-2">
+                      <span className="min-w-0 truncate" title={c.driver}>
+                        RAID <span className="text-xs text-muted">{c.name}</span>
+                      </span>
+                      <Pill tone={/^ok$/i.test(c.status) ? 'ok' : 'crit'}>{c.status || '?'}</Pill>
+                    </div>
+                  ))}
+                  {snap.raid.virtualDisks?.map((v: any) => (
+                    <div key={v.name} className="flex items-center justify-between gap-2">
+                      <span className="min-w-0 truncate">
+                        Volume {v.name} <span className="text-xs text-muted">{v.resiliency}</span>
+                      </span>
+                      <Pill tone={/^healthy$/i.test(v.health) ? 'ok' : /unhealthy/i.test(v.health) ? 'crit' : 'warn'}>{v.health}</Pill>
+                    </div>
+                  ))}
+                  <div className="flex items-center justify-between gap-2">
+                    <span>Erreurs du pilote RAID (7 j)</span>
+                    <Count n={snap.raid.errors7d} crit={snap.raid.errors24h > 0} />
+                  </div>
+                  {snap.raid.lastMessage && (
+                    <p className="text-xs text-muted">
+                      {dateTime(snap.raid.lastAt)} · {snap.raid.lastSource} {snap.raid.lastMessage}
+                    </p>
+                  )}
+                </div>
               )}
               {snap.logs && Object.keys(snap.logs).length > 0 && (
                 <div className="space-y-1 border-t border-line pt-2">
@@ -365,6 +407,17 @@ export default function Server() {
                   {bytes(snap.backup?.sizeBytes)}
                   {snap.backup?.prevSizeBytes ? <span className="text-xs text-muted"> · précédent {bytes(snap.backup.prevSizeBytes)}</span> : null}
                 </span>,
+              ],
+              [
+                'Intégrité',
+                snap.backup?.integrity ? (
+                  <span title={snap.backup.integrity.detail}>
+                    <Pill tone={snap.backup.integrity.ok === true ? 'ok' : snap.backup.integrity.ok === false ? 'crit' : 'muted'}>
+                      {snap.backup.integrity.ok === true ? 'lisible' : snap.backup.integrity.ok === false ? 'illisible' : 'non vérifié'}
+                    </Pill>{' '}
+                    <span className="text-xs text-muted">{snap.backup.integrity.detail}</span>
+                  </span>
+                ) : null,
               ],
               ['Dossier', snap.backup?.dir],
             ]}

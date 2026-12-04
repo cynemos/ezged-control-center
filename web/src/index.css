@@ -54,6 +54,8 @@
 
 html {
   color-scheme: dark;
+  /* Ancres et scrollIntoView sous l'en-tête collant, dont la hauteur varie avec les bandeaux (App.tsx). */
+  scroll-padding-top: calc(var(--header-h, 6rem) + 1rem);
 }
 
 html,

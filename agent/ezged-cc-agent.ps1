@@ -15,7 +15,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '0.4.15'
+$AgentVersion = '0.4.16'
 $BaseDir = Split-Path -Parent $ConfigPath
 $LogFile = Join-Path $BaseDir 'agent.log'
 $StateFile = Join-Path $BaseDir 'state.json'
@@ -276,6 +276,61 @@ function Get-DumpSize($Item) {
   return [long]$Item.Length
 }
 
+# Controle de lecture du dernier dump, sans le decompresser : archive zip lisible (repertoire central
+# present, donc fichier non tronque) et sans entree vide ; export SQL termine par la ligne
+# "-- Dump completed" de mysqldump ; dossier dump_* (un fichier par table) sans fichier vide ni
+# export SQL interrompu. Verdict repris de state.json tant que le dump ne change pas (Get-BackupState).
+function Test-SqlComplete([string]$Path) {
+  $fs = New-Object IO.FileStream($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+  try {
+    $len = [int][Math]::Min([long]4096, $fs.Length)
+    [void]$fs.Seek(-$len, [IO.SeekOrigin]::End)
+    $buf = New-Object byte[] $len
+    $read = $fs.Read($buf, 0, $len)
+    return ([Text.Encoding]::ASCII.GetString($buf, 0, $read) -match 'Dump completed')
+  } finally { $fs.Close() }
+}
+function Test-DumpIntegrity($Item) {
+  # Dump en cours d'ecriture : pas de verdict.
+  if (((Get-Date) - $Item.LastWriteTime).TotalMinutes -lt 10) { return [ordered]@{ ok = $null; detail = 'dump en cours d''ecriture' } }
+  $r = $null
+  try {
+    if ($Item.PSIsContainer) {
+      $files = @(Get-ChildItem -Path $Item.FullName -File -Recurse -ErrorAction Stop)
+      $empty = @($files | Where-Object { $_.Length -eq 0 })
+      $sql = @($files | Where-Object { $_.Extension -eq '.sql' })
+      $cut = @($sql | Where-Object { $_.Length -gt 0 -and -not (Test-SqlComplete $_.FullName) })
+      if (-not $files.Count) { $r = [ordered]@{ ok = $false; detail = 'dossier vide' } }
+      elseif ($empty.Count) { $r = [ordered]@{ ok = $false; detail = "$($empty.Count) fichier(s) vide(s) sur $($files.Count), ex. $($empty[0].Name)" } }
+      elseif ($sql.Count -and $cut.Count -eq $sql.Count) { $r = [ordered]@{ ok = $null; detail = "$($files.Count) fichiers, fin d'export non verifiable" } }
+      elseif ($cut.Count) { $r = [ordered]@{ ok = $false; detail = "$($cut.Count) export(s) SQL interrompu(s) sur $($sql.Count), ex. $($cut[0].Name)" } }
+      else { $r = [ordered]@{ ok = $true; detail = "$($files.Count) fichiers" } }
+    } elseif ($Item.Extension -eq '.zip') {
+      Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
+      $zip = [IO.Compression.ZipFile]::OpenRead($Item.FullName)
+      try {
+        $entries = @($zip.Entries | Where-Object { $_.Name })
+        $empty = @($entries | Where-Object { $_.Length -eq 0 })
+        $total = [long]($entries | Measure-Object Length -Sum).Sum
+        if (-not $entries.Count) { $r = [ordered]@{ ok = $false; detail = 'archive vide' } }
+        elseif ($empty.Count) { $r = [ordered]@{ ok = $false; detail = "$($empty.Count) fichier(s) vide(s) dans l'archive sur $($entries.Count), ex. $($empty[0].Name)" } }
+        else { $r = [ordered]@{ ok = $true; detail = "$($entries.Count) fichier(s), $([math]::Round($total / 1MB)) Mo decompresses" } }
+      } finally { $zip.Dispose() }
+    } elseif ($Item.Extension -eq '.sql') {
+      $r = if (Test-SqlComplete $Item.FullName) { [ordered]@{ ok = $true; detail = 'export SQL complet' } } else { [ordered]@{ ok = $false; detail = 'export SQL interrompu (pas de ligne "Dump completed")' } }
+    } else {
+      $r = [ordered]@{ ok = $null; detail = 'format non verifie' }
+    }
+  } catch {
+    $ex = $_.Exception
+    while ($ex.InnerException) { $ex = $ex.InnerException }
+    $m = $ex.Message
+    if ($Item.Extension -eq '.zip') { $r = [ordered]@{ ok = $false; detail = "archive illisible : $($m.Substring(0, [Math]::Min(150, $m.Length)))" } }
+    else { $r = [ordered]@{ ok = $null; detail = "controle impossible : $($m.Substring(0, [Math]::Min(150, $m.Length)))" } }
+  }
+  return $r
+}
+
 function Get-BackupState {
   $existing = @($BackupDirs | Where-Object { Test-Path $_ -PathType Container })
   # Fichier dump (zip, sql...) ou, job en singlefile = 0, dossier dump_* contenant un fichier par table.
@@ -290,11 +345,20 @@ function Get-BackupState {
   $last = if ($recent.Count) { $recent[0] } else { $null }
   $size = Get-DumpSize $last
   $prevSize = if ($recent.Count -gt 1) { Get-DumpSize $recent[1] } else { $null }
+  # Controle d'integrite refait seulement quand le dernier dump change.
+  $integrity = $null
+  if ($last) {
+    $prev = if ($state.cache['backup']) { $state.cache['backup'].value } else { $null }
+    if ($prev -and $prev.integrity -and $null -ne $prev.integrity.ok -and $prev.lastFile -eq $last.Name -and
+        $prev.lastAt -eq (ConvertTo-IsoDate $last.LastWriteTime)) { $integrity = $prev.integrity }
+    else { $integrity = Test-DumpIntegrity $last }
+  }
   if ($last -and $last.PSIsContainer) { $dir = $last.Parent.FullName }
   elseif ($last) { $dir = $last.DirectoryName } elseif ($existing.Count) { $dir = $existing -join ', ' }
   else { $dir = ($BackupDirs | Select-Object -First 2) -join ', ' }
   return [ordered]@{
     dir       = $dir
+    integrity = $integrity
     lastFile  = if ($last) { $last.Name } else { $null }
     lastAt    = if ($last) { ConvertTo-IsoDate $last.LastWriteTime } else { $null }
     sizeBytes = $size
@@ -535,8 +599,21 @@ function Get-DiskHealth {
   $phys = @{}
   if (Get-Command Get-PhysicalDisk -ErrorAction SilentlyContinue) {
     try {
-      Get-PhysicalDisk -ErrorAction Stop | ForEach-Object {
-        $phys[[string]$_.DeviceId] = [ordered]@{ health = [string]$_.HealthStatus; operational = [string]($_.OperationalStatus -join ',') }
+      foreach ($pd in @(Get-PhysicalDisk -ErrorAction Stop)) {
+        # Compteurs de fiabilite (heures de fonctionnement, temperature, usure SSD) : souvent absents
+        # derriere un controleur RAID ou dans une VM.
+        $rc = $null
+        try { $rc = $pd | Get-StorageReliabilityCounter -ErrorAction Stop } catch { }
+        $phys[[string]$pd.DeviceId] = [ordered]@{
+          health      = [string]$pd.HealthStatus
+          operational = [string]($pd.OperationalStatus -join ',')
+          busType     = [string]$pd.BusType
+          mediaType   = [string]$pd.MediaType
+          serial      = ([string]$pd.SerialNumber).Trim()
+          hours       = if ($rc -and $rc.PowerOnHours) { [int]$rc.PowerOnHours } else { $null }
+          tempC       = if ($rc -and $rc.Temperature) { [int]$rc.Temperature } else { $null }
+          wear        = if ($rc -and $null -ne $rc.Wear) { [int]$rc.Wear } else { $null }
+        }
       }
     } catch { }
   }
@@ -552,8 +629,57 @@ function Get-DiskHealth {
         predictFailure = $predict
         health         = if ($p) { $p.health } else { $null }
         operational    = if ($p) { $p.operational } else { $null }
+        index          = [int]$_.Index
+        serial         = if ($p -and $p.serial) { $p.serial } else { ([string]$_.SerialNumber).Trim() }
+        busType        = if ($p) { $p.busType } else { $null }
+        mediaType      = if ($p) { $p.mediaType } else { $null }
+        powerOnHours   = if ($p) { $p.hours } else { $null }
+        temperatureC   = if ($p) { $p.tempC } else { $null }
+        wear           = if ($p) { $p.wear } else { $null }
       }
     })
+}
+
+# RAID : controleurs (Win32_SCSIController), disques virtuels Storage Spaces, et erreurs des pilotes
+# RAID courants dans le journal Systeme sur 7 jours (MegaRAID/PERC, Intel RST, HPE Smart Array,
+# Microsemi, Adaptec, LSI). L'etat detaille d'une grappe materielle n'est lisible qu'avec l'outil du
+# constructeur : un disque sorti de la grappe se voit ici par les erreurs de son pilote.
+$RaidProviderPattern = '^(megasas|megasr|percsas|iaStor|RstMwService|arcsas|HpCISSs|HpSAMD|SmartPqi|LSI_SAS|MR_MONITOR|mraid|dmio)'
+function Get-RaidState {
+  $controllers = @(Get-CimInstance Win32_SCSIController -ErrorAction SilentlyContinue |
+      Where-Object { ([string]$_.Name) -match 'RAID|PERC|Smart Array|MegaSR|Rapid Storage|RSTe|SmartRAID' } |
+      ForEach-Object { [ordered]@{ name = ([string]$_.Name).Trim(); status = [string]$_.Status; driver = [string]$_.DriverName } })
+  $vdisks = @()
+  if (Get-Command Get-VirtualDisk -ErrorAction SilentlyContinue) {
+    try {
+      $vdisks = @(Get-VirtualDisk -ErrorAction Stop | ForEach-Object {
+          [ordered]@{
+            name        = [string]$_.FriendlyName
+            resiliency  = [string]$_.ResiliencySettingName
+            health      = [string]$_.HealthStatus
+            operational = [string]($_.OperationalStatus -join ',')
+          }
+        })
+    } catch { }
+  }
+  $since = (Get-Date).AddDays(-7)
+  $events = @()
+  try {
+    $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Level = 1, 2; StartTime = $since } -ErrorAction Stop |
+        Where-Object { $_.ProviderName -match $RaidProviderPattern })
+  } catch { }
+  $last = $events | Select-Object -First 1
+  $msg = $null
+  if ($last) { try { $msg = (([string]$last.Message) -split "`r?`n")[0] } catch { } }
+  return [ordered]@{
+    controllers  = $controllers
+    virtualDisks = $vdisks
+    errors7d     = $events.Count
+    errors24h    = @($events | Where-Object { $_.TimeCreated -gt (Get-Date).AddHours(-24) }).Count
+    lastAt       = if ($last) { ConvertTo-IsoDate $last.TimeCreated } else { $null }
+    lastSource   = if ($last) { "$($last.ProviderName) $($last.Id)" } else { $null }
+    lastMessage  = if ($msg) { $msg.Substring(0, [Math]::Min(200, $msg.Length)) } else { $null }
+  }
 }
 
 # Fin d'un fichier texte (les journaux peuvent depasser le gigaoctet) : derniers $Bytes octets.
@@ -1102,6 +1228,7 @@ $report = [ordered]@{
   # Journaux relus a chaque rapport tant qu'un service surveille ne tourne pas, sinon toutes les 10 min.
   serviceEvents = $null
   disksHealth   = @(@(Get-Cached 'diskHealth' 60 { Get-DiskHealth }) | Where-Object { $_ })
+  raid          = Get-Cached 'raid' 30 { Get-RaidState }
   logs          = Get-Cached 'logs' 15 { Get-LogErrors }
 }
 $svcDown = @($report.services | Where-Object { $_ -and $_.status -ne 'Running' }).Count -gt 0

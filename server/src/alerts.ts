@@ -35,9 +35,25 @@ export const THRESHOLDS = {
   dumpShrinkRatio: 0.5, // dump < 50 % du précédent : tronqué ou base vidée
   diskFullWarnDays: 30, // tendance : disque plein dans moins de 30 j / 7 j
   diskFullCritDays: 7,
+  diskHoursWarn: 40_000, // ~4,5 ans sous tension : fin de vie statistique d'un disque dur
+  desktopDiskHoursWarn: 20_000, // disque de bureau (non prévu pour le 24 h/24), hors garantie après ~2 ans
+  diskTempWarnC: 55,
+  ssdWearWarnPct: 80,
   certWarnDays: 15,
   certCritDays: 3,
 };
+
+/**
+ * Disques de bureau ou d'ordinateur portable, non conçus pour tourner 24 h/24 dans un serveur :
+ * Seagate BarraCuda (STxxxDM/LM), WD Blue/Green (EZEX, EZRZ, EZAZ, EZRX, SPZX…), Toshiba P300/DT01/MQ,
+ * HGST Travelstar, SSD grand public (Samsung EVO/QVO, Crucial MX/BX, Kingston A400…).
+ */
+const DESKTOP_DISK =
+  /^(ST\d+(DM|LM)\d|(WDC )?WD\d+(EZ|PZ|SP|LP)|TOSHIBA (DT01|HDWD|HDWK|MQ0)|HGST HTS|HTS\d|Samsung SSD \d+ (EVO|QVO)|CT\d+(MX|BX)|KINGSTON (SA400|SUV|SKC))/i;
+
+export function isDesktopDisk(model: string): boolean {
+  return DESKTOP_DISK.test(model.trim());
+}
 
 /** Services surveillés : une alerte critique s'ils ne tournent pas. */
 export const CRITICAL_SERVICES = ['Apache2.4', 'EzGED', 'MySQL'];
@@ -174,6 +190,9 @@ export function evaluate(snap: Snapshot, inv: Inventory | null, recentCpu: numbe
       message: `Dump ${b.lastFile ?? ''} anormalement petit : ${mb(b.sizeBytes)} contre ${mb(b.prevSizeBytes)} pour le précédent`,
     });
 
+  if (b?.integrity?.ok === false)
+    out.push({ rule: 'backup:integrity', severity: 'critical', message: `Dump ${b.lastFile ?? ''} inutilisable : ${b.integrity.detail}`.slice(0, 300) });
+
   if (diskFullDays !== null && diskFullDays < THRESHOLDS.diskFullWarnDays)
     out.push({
       rule: 'diskfull',
@@ -210,6 +229,26 @@ export function evaluate(snap: Snapshot, inv: Inventory | null, recentCpu: numbe
   }
 
   for (const d of snap.disksHealth ?? []) {
+    // Vieillissement : heures sous tension, modèle de bureau, température, usure SSD. Avertissement
+    // seulement : de quoi planifier un remplacement avant la panne.
+    if (!/usb/i.test(d.busType ?? '')) {
+      const key = d.serial || (d.index ?? d.model);
+      const label = `Disque ${d.model} (${d.sizeGB} Go${d.serial ? `, n° ${d.serial}` : ''})`;
+      const desktop = isDesktopDisk(d.model);
+      const h = d.powerOnHours ?? null;
+      const old = h !== null && (h >= THRESHOLDS.diskHoursWarn || (desktop && h >= THRESHOLDS.desktopDiskHoursWarn));
+      if (old)
+        out.push({
+          rule: `smart:age:${key}`,
+          severity: 'warning',
+          message: `${label} : ${h.toLocaleString('fr-FR')} h sous tension (${(h / 8766).toFixed(1).replace('.', ',')} ans)${desktop ? ', modèle de bureau non prévu pour un serveur' : ''} : remplacement à prévoir`,
+        });
+      if (d.temperatureC && d.temperatureC >= THRESHOLDS.diskTempWarnC)
+        out.push({ rule: `smart:temp:${key}`, severity: 'warning', message: `${label} : ${d.temperatureC} °C (ventilation ?)` });
+      if (d.wear !== null && d.wear !== undefined && d.wear >= THRESHOLDS.ssdWearWarnPct)
+        out.push({ rule: `smart:wear:${key}`, severity: d.wear >= 95 ? 'critical' : 'warning', message: `${label} : SSD usé à ${d.wear} %` });
+    }
+
     const bad = d.predictFailure === true || /unhealthy/i.test(d.health ?? '');
     const warn = /warning/i.test(d.health ?? '') || Boolean(d.status && !/^ok$/i.test(d.status));
     if (bad || warn)
@@ -217,6 +256,27 @@ export function evaluate(snap: Snapshot, inv: Inventory | null, recentCpu: numbe
         rule: `smart:${d.model}`,
         severity: bad ? 'critical' : 'warning',
         message: `Disque ${d.model} (${d.sizeGB} Go) : ${d.predictFailure ? 'panne prédite par SMART' : `état ${d.health ?? d.status}`}`,
+      });
+  }
+
+  const raid = snap.raid;
+  if (raid) {
+    for (const c of raid.controllers ?? [])
+      if (c.status && !/^ok$/i.test(c.status))
+        out.push({ rule: `raid:ctrl:${c.name}`, severity: 'critical', message: `Contrôleur RAID ${c.name} : état ${c.status}` });
+    for (const v of raid.virtualDisks ?? []) {
+      if (/^healthy$/i.test(v.health)) continue;
+      out.push({
+        rule: `raid:vdisk:${v.name}`,
+        severity: /unhealthy/i.test(v.health) ? 'critical' : 'warning',
+        message: `Volume ${v.name} (${v.resiliency}) : ${v.health}${v.operational ? `, ${v.operational}` : ''} (disque sorti de la grappe ?)`,
+      });
+    }
+    if (raid.errors7d > 0)
+      out.push({
+        rule: 'raid:events',
+        severity: raid.errors24h > 0 ? 'critical' : 'warning',
+        message: `Pilote RAID : ${raid.errors7d} erreur(s) sur 7 j${raid.errors24h ? `, dont ${raid.errors24h} en 24 h` : ''}${raid.lastAt ? `, dernière le ${frDate(raid.lastAt)}` : ''}${raid.lastSource ? ` (${raid.lastSource})` : ''}${raid.lastMessage ? ` – ${raid.lastMessage}` : ''}`.slice(0, 300),
       });
   }
 
@@ -406,9 +466,9 @@ export async function gedOutages(db: Db): Promise<Outage[]> {
   return [...by.values()];
 }
 
-/** Alertes matérielles critiques affichées en orange dans le bandeau : disque (journal Windows, SMART), corruption MariaDB. */
+/** Alertes matérielles critiques affichées en orange dans le bandeau : disque (journal Windows, SMART), RAID, corruption MariaDB. */
 export function isHardwareRiskRule(rule: string): boolean {
-  return rule.startsWith('event:disk') || rule.startsWith('smart:') || rule === 'log:mariadb';
+  return rule.startsWith('event:disk') || rule.startsWith('smart:') || rule.startsWith('raid:') || rule === 'log:mariadb';
 }
 
 export interface HardwareRisk {
@@ -433,7 +493,7 @@ export async function hardwareRisks(db: Db): Promise<HardwareRisk[]> {
             a.rule, a.message, a.opened_at
        FROM alerts a JOIN servers s ON s.id = a.server_id LEFT JOIN clients c ON c.id = s.client_id
       WHERE a.closed_at IS NULL AND a.severity = 'critical' AND NOT a.acked
-        AND (a.rule LIKE 'event:disk%' OR a.rule LIKE 'smart:%' OR a.rule = 'log:mariadb')
+        AND (a.rule LIKE 'event:disk%' OR a.rule LIKE 'smart:%' OR a.rule LIKE 'raid:%' OR a.rule = 'log:mariadb')
       ORDER BY a.opened_at`,
   );
   const by = new Map<string, HardwareRisk>();
