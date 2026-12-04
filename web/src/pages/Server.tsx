@@ -450,7 +450,12 @@ export default function Server() {
             {Object.entries(snap.queues ?? {}).map(([name, q]: [string, any]) => (
               <li key={name} className="flex items-center justify-between">
                 <span>{name}</span>
-                <span className={q.oldestMin >= 60 ? 'text-warn' : q.count ? '' : 'text-muted'}>
+                {/* Orange seulement si l'alerte de la file est ouverte : le seuil dépend de la file (Paramètres). */}
+                <span
+                  className={
+                    s.alertList.some((a) => !a.closed_at && a.rule === `queue:${name}`) ? 'text-warn' : q.count ? 'text-ok' : 'text-muted'
+                  }
+                >
                   {q.count} fichier(s){q.oldestMin !== null && ` · plus ancien ${hours(q.oldestMin / 60)}`}
                 </span>
               </li>

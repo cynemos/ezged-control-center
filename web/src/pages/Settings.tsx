@@ -251,7 +251,95 @@ export default function Settings() {
       </Card>
 
       <AutoRestartCard />
+
+      <QueueThresholdsCard />
     </div>
+  );
+}
+
+const QUEUE_NAMES = ['enqueued', 'wait', 'ocr', 'convd', 'pdf2txt', 'ps2pdf'];
+type QueueUnit = 'min' | 'h' | 'j';
+const UNIT_MIN: Record<QueueUnit, number> = { min: 1, h: 60, j: 1440 };
+
+function toUnit(minutes: number): { n: number; unit: QueueUnit } {
+  if (minutes % 1440 === 0) return { n: minutes / 1440, unit: 'j' };
+  if (minutes % 60 === 0) return { n: minutes / 60, unit: 'h' };
+  return { n: minutes, unit: 'min' };
+}
+
+/** Seuil d'ancienneté par file EzGED : au-delà, la file passe en alerte « Files ». */
+function QueueThresholdsCard() {
+  const [rows, setRows] = useState<{ name: string; n: number; unit: QueueUnit }[] | null>(null);
+  const [def, setDef] = useState(60);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    api<{ defaultMinutes: number; thresholds: Record<string, number> }>('/api/settings/queues')
+      .then((v) => {
+        setDef(v.defaultMinutes);
+        const names = [...QUEUE_NAMES, ...Object.keys(v.thresholds).filter((k) => !QUEUE_NAMES.includes(k))];
+        setRows(names.map((name) => ({ name, ...toUnit(v.thresholds[name] ?? v.defaultMinutes) })));
+      })
+      .catch((e) => setMsg({ ok: false, text: (e as Error).message }));
+  }, []);
+
+  async function save() {
+    if (!rows) return;
+    setMsg(null);
+    setSaving(true);
+    // Seules les files différentes du seuil par défaut sont enregistrées.
+    const thresholds: Record<string, number> = {};
+    for (const r of rows) {
+      const m = Math.round(r.n * UNIT_MIN[r.unit]);
+      if (m !== def) thresholds[r.name] = m;
+    }
+    try {
+      await api('/api/settings/queues', { method: 'PUT', json: { thresholds } });
+      setMsg({ ok: true, text: 'Seuils enregistrés : appliqués au prochain rapport de chaque agent.' });
+    } catch (e) {
+      setMsg({ ok: false, text: (e as Error).message });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const set = (i: number, patch: Partial<{ n: number; unit: QueueUnit }>) =>
+    setRows((rs) => rs && rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+
+  return (
+    <Card title="Files de traitement EzGED">
+      <p className="mb-3 text-sm text-muted">
+        Une file passe en alerte quand son plus ancien fichier attend plus longtemps que le seuil. Une file de traitement (ocr, convd…) se
+        vide en quelques minutes : 1 h par défaut. Un dossier de dépôt comme wait garde ses fichiers jusqu'à leur traitement par un
+        utilisateur : 30 jours, pour ne signaler que les documents oubliés. En dessous du seuil, la file reste verte.
+      </p>
+      {rows && (
+        <div className="space-y-2">
+          {rows.map((r, i) => (
+            <div key={r.name} className="flex items-center gap-2 text-sm">
+              <span className="w-24">{r.name}</span>
+              <input
+                type="number"
+                min={1}
+                className="w-24"
+                value={r.n}
+                onChange={(e) => set(i, { n: Math.max(1, Number(e.target.value) || 1) })}
+              />
+              <select value={r.unit} onChange={(e) => set(i, { unit: e.target.value as QueueUnit })}>
+                <option value="min">minutes</option>
+                <option value="h">heures</option>
+                <option value="j">jours</option>
+              </select>
+            </div>
+          ))}
+          <Button onClick={() => void save()} disabled={saving}>
+            Enregistrer
+          </Button>
+        </div>
+      )}
+      {msg && <p className={`mt-2 text-sm ${msg.ok ? 'text-ok' : 'text-crit'}`}>{msg.text}</p>}
+    </Card>
   );
 }
 

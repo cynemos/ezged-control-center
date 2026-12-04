@@ -47,7 +47,7 @@ type Light = 'ok' | 'warning' | 'critical' | 'na';
 // Ordre d'affichage = ordre de ce tableau.
 const HEALTH_GROUPS: { key: string; label: string; prefixes: string[] }[] = [
   { key: 'agent', label: 'Agent', prefixes: ['offline', 'agent:'] },
-  { key: 'system', label: 'Système', prefixes: ['cpu', 'mem', 'disk:', 'diskfull'] },
+  { key: 'system', label: 'Système', prefixes: ['cpu', 'mem', 'disk:', 'diskfull', 'reboot:'] },
   { key: 'hardware', label: 'Matériel', prefixes: ['event:', 'smart:', 'raid:'] },
   { key: 'services', label: 'Services', prefixes: ['service:', 'restart:', 'db', 'log:'] },
   { key: 'web', label: 'Web', prefixes: ['http', 'web', 'apache:'] },

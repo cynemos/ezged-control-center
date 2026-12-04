@@ -15,7 +15,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '0.4.16'
+$AgentVersion = '0.4.17'
 $BaseDir = Split-Path -Parent $ConfigPath
 $LogFile = Join-Path $BaseDir 'agent.log'
 $StateFile = Join-Path $BaseDir 'state.json'
@@ -1229,6 +1229,8 @@ $report = [ordered]@{
   serviceEvents = $null
   disksHealth   = @(@(Get-Cached 'diskHealth' 60 { Get-DiskHealth }) | Where-Object { $_ })
   raid          = Get-Cached 'raid' 30 { Get-RaidState }
+  # Redemarrage mensuel : relu a chaque rapport (fenetre de maintenance cote console).
+  rebootSchedule = Invoke-Safe 'rebootSchedule' { Get-RebootSchedule }
   logs          = Get-Cached 'logs' 15 { Get-LogErrors }
 }
 $svcDown = @($report.services | Where-Object { $_ -and $_.status -ne 'Running' }).Count -gt 0
@@ -1440,7 +1442,8 @@ function Invoke-SslDeploy($Offer, [string]$Token) {
 }
 
 # ---------------------------------------------------------------- actions a distance
-# Liste fermee, sans script libre : redemarrer un service surveille ($Services), resynchroniser l'heure.
+# Liste fermee, sans script libre : redemarrer un service surveille ($Services), resynchroniser l'heure,
+# nettoyer les vieux fichiers, planifier ou supprimer le redemarrage mensuel.
 # Demandees depuis la fiche du serveur, executees apres le rapport, resultat renvoye aussitot.
 
 function Restart-Monitored([string]$Logical) {
@@ -1471,6 +1474,169 @@ function Invoke-TimeResync {
   return ("$out Source : $src").Trim()
 }
 
+# Redemarrage mensuel planifie (actions reboot-schedule / reboot-unschedule). La tache planifiee
+# n'execute que le script fixe ci-dessous, ecrit par l'agent : la console n'envoie qu'un creneau
+# (semaine, jour, heure) verifie ici, jamais de commande. Tache creee par l'API COM du Planificateur
+# (Windows 2008 R2 et plus) : schtasks /TR ne supporte pas bien les chemins entre guillemets depuis PowerShell.
+$RebootTaskFolder = '\EzGedCC'
+$RebootTaskName = 'Redemarrage mensuel'
+$RebootScript = Join-Path $BaseDir 'reboot-monthly.ps1'
+$RebootLog = Join-Path $BaseDir 'reboot.log'
+$RebootWeeks = @{ FIRST = 1; SECOND = 2; THIRD = 4; FOURTH = 8 }
+$RebootDays = [ordered]@{ SUN = 1; MON = 2; TUE = 4; WED = 8; THU = 16; FRI = 32; SAT = 64 }
+$RebootDayXml = @{ Sunday = 'SUN'; Monday = 'MON'; Tuesday = 'TUE'; Wednesday = 'WED'; Thursday = 'THU'; Friday = 'FRI'; Saturday = 'SAT' }
+
+# Script lance par la tache : attend la fin d'un dump en cours (60 min au plus), arrete proprement
+# EzGED, Apache puis MariaDB (5 min au plus chacun), puis redemarre Windows. Si MariaDB ne s'arrete
+# pas, le redemarrage est annule et les services relances : un arret force peut corrompre InnoDB.
+function Get-RebootScriptText {
+  $order = @('EzGED', 'Apache2.4', 'Apache2.2', 'MySQL') | Where-Object { $Services -contains $_ } | ForEach-Object { $script:ServiceReal[$_] }
+  $q = { param($s) "'" + ([string]$s).Replace("'", "''") + "'" }
+  $dirs = (@($BackupDirs) | ForEach-Object { & $q $_ }) -join ', '
+  $stop = (@($order) | ForEach-Object { & $q $_ }) -join ', '
+  return @"
+# Genere par l'agent EzGed ControlCenter $AgentVersion (redemarrage mensuel planifie). Ne pas modifier :
+# l'agent le reecrit a chaque rapport.
+`$ErrorActionPreference = 'Continue'
+`$Log = $(& $q $RebootLog)
+function Log([string]`$m) { Add-Content -Path `$Log -Value ("{0} {1}" -f (Get-Date -Format 's'), `$m) -Encoding UTF8 }
+`$DumpDirs = @($dirs)
+`$Stop = @($stop)
+Log 'Debut du redemarrage mensuel'
+`$busy = @()
+for (`$i = 0; `$i -lt 60; `$i++) {
+  `$limit = (Get-Date).AddMinutes(-10)
+  `$busy = @(`$DumpDirs | Where-Object { Test-Path `$_ -PathType Container } | ForEach-Object {
+      Get-ChildItem -Path `$_ -Recurse -ErrorAction SilentlyContinue | Where-Object { `$_.LastWriteTime -gt `$limit }
+    })
+  if (-not `$busy.Count) { break }
+  if (`$i -eq 0) { Log ("Dump en cours d'ecriture (" + `$busy[0].Name + ') : attente') }
+  Start-Sleep -Seconds 60
+}
+if (`$busy.Count) { Log 'ECHEC : dump toujours en cours apres 60 min, redemarrage annule'; exit 2 }
+`$stopped = @()
+foreach (`$n in `$Stop) {
+  `$s = Get-Service -Name `$n -ErrorAction SilentlyContinue
+  if (-not `$s -or `$s.Status -eq 'Stopped') { continue }
+  try {
+    # ServiceController.Stop arrete aussi les services dependants ; attente bornee (Stop-Service peut bloquer).
+    `$s.Stop()
+    `$s.WaitForStatus('Stopped', [TimeSpan]::FromMinutes(5))
+    `$stopped += `$n
+    Log "`$n arrete"
+  } catch {
+    Log ("ECHEC : arret de `$n impossible (" + `$_.Exception.Message + '), redemarrage annule, services relances')
+    foreach (`$r in @(`$stopped)[(`$stopped.Count - 1)..0]) { if (`$r) { Start-Service -Name `$r -ErrorAction SilentlyContinue } }
+    Start-Service -Name `$n -ErrorAction SilentlyContinue
+    exit 3
+  }
+}
+Log 'Services arretes : redemarrage de Windows dans 60 s'
+& shutdown.exe /r /t 60 /d p:4:1 /c 'Redemarrage mensuel EzGed ControlCenter'
+if (`$LASTEXITCODE -ne 0) { Log "ECHEC : shutdown.exe code `$LASTEXITCODE, services relances"; foreach (`$r in `$stopped) { Start-Service -Name `$r -ErrorAction SilentlyContinue }; exit 4 }
+exit 0
+"@
+}
+
+function Write-RebootScript {
+  $text = Get-RebootScriptText
+  $cur = if (Test-Path $RebootScript) { [IO.File]::ReadAllText($RebootScript) } else { $null }
+  if ($cur -ne $text) { [IO.File]::WriteAllText($RebootScript, $text, (New-Object Text.UTF8Encoding($false))) }
+}
+
+function Get-RebootTask {
+  $svc = New-Object -ComObject Schedule.Service
+  $svc.Connect()
+  try { return $svc.GetFolder($RebootTaskFolder).GetTask($RebootTaskName) } catch { return $null }
+}
+
+# Creneau lu dans la definition de la tache : "FIRST SUN 23:00".
+function ConvertFrom-RebootTaskXml([string]$Xml) {
+  $x = [xml]$Xml
+  $t = $x.Task.Triggers.CalendarTrigger
+  if (-not $t) { return $null }
+  $m = $t.ScheduleByMonthDayOfWeek
+  if (-not $m) { return $null }
+  $w = [string]@($m.Weeks.Week)[0]
+  $week = switch ($w) { '1' { 'FIRST' } '2' { 'SECOND' } '3' { 'THIRD' } '4' { 'FOURTH' } 'Last' { 'LAST' } default { $null } }
+  $dayName = @($m.DaysOfWeek.ChildNodes | ForEach-Object { $_.LocalName })[0]
+  $time = ([string]$t.StartBoundary).Substring(11, 5)
+  if (-not $week -or -not $RebootDayXml[$dayName]) { return $null }
+  return "$week $($RebootDayXml[$dayName]) $time"
+}
+
+function Get-RebootSchedule {
+  $task = Get-RebootTask
+  if (-not $task) { return $null }
+  Write-RebootScript
+  $last = $task.LastRunTime
+  $next = $task.NextRunTime
+  $lastLine = $null
+  if (Test-Path $RebootLog) { $lastLine = Get-Content -Path $RebootLog -Tail 1 -ErrorAction SilentlyContinue }
+  return [ordered]@{
+    schedule   = ConvertFrom-RebootTaskXml $task.Xml
+    enabled    = [bool]$task.Enabled
+    nextRunAt  = if ($next -and $next.Year -gt 2000) { ConvertTo-IsoDate $next } else { $null }
+    lastRunAt  = if ($last -and $last.Year -gt 2000) { ConvertTo-IsoDate $last } else { $null }
+    lastResult = if ($last -and $last.Year -gt 2000) { [int]$task.LastTaskResult } else { $null }
+    lastLog    = if ($lastLine) { ([string]$lastLine).Substring(0, [Math]::Min(300, ([string]$lastLine).Length)) } else { $null }
+  }
+}
+
+# Definition de la tache (sans l'enregistrer) : declencheur mensuel "Nieme jour J du mois a HH:MM".
+function New-RebootTaskDefinition($Service, [string]$Week, [string]$Day, [string]$Time) {
+  $def = $Service.NewTask(0)
+  $def.RegistrationInfo.Description = "EzGed ControlCenter : arret propre d'EzGED, Apache et MariaDB puis redemarrage ($Week $Day $Time). Script : $RebootScript"
+  $def.RegistrationInfo.Author = 'EzGed ControlCenter'
+  $def.Principal.UserId = 'SYSTEM'
+  $def.Principal.LogonType = 5
+  $def.Principal.RunLevel = 1
+  # Creneau manque (serveur eteint) : pas de rattrapage, qui redemarrerait le serveur en pleine journee.
+  $def.Settings.StartWhenAvailable = $false
+  $def.Settings.DisallowStartIfOnBatteries = $false
+  $def.Settings.StopIfGoingOnBatteries = $false
+  $def.Settings.ExecutionTimeLimit = 'PT2H'
+  $def.Settings.MultipleInstances = 2
+  $def.Settings.Enabled = $true
+  $trig = $def.Triggers.Create(5)
+  $start = (Get-Date).Date.AddHours([int]$Time.Substring(0, 2)).AddMinutes([int]$Time.Substring(3, 2))
+  $trig.StartBoundary = $start.ToString('yyyy-MM-ddTHH:mm:ss')
+  $trig.DaysOfWeek = $RebootDays[$Day]
+  $trig.MonthsOfYear = 4095
+  if ($Week -eq 'LAST') { $trig.RunOnLastWeekOfMonth = $true } else { $trig.WeeksOfMonth = $RebootWeeks[$Week] }
+  $trig.Enabled = $true
+  $act = $def.Actions.Create(0)
+  $act.Path = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+  $act.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$RebootScript`""
+  return $def
+}
+
+function Set-RebootSchedule([string]$Spec) {
+  if ($Spec -notmatch '^(FIRST|SECOND|THIRD|FOURTH|LAST) (MON|TUE|WED|THU|FRI|SAT|SUN) (([01]\d|2[0-3]):[0-5]\d)$') { throw "creneau invalide : $Spec" }
+  $week = $Matches[1]; $day = $Matches[2]; $time = $Matches[3]
+  Write-RebootScript
+  $svc = New-Object -ComObject Schedule.Service
+  $svc.Connect()
+  $root = $svc.GetFolder('\')
+  try { $folder = $svc.GetFolder($RebootTaskFolder) } catch { $folder = $root.CreateFolder($RebootTaskFolder) }
+  $def = New-RebootTaskDefinition $svc $week $day $time
+  [void]$folder.RegisterTaskDefinition($RebootTaskName, $def, 6, 'SYSTEM', $null, 5)
+  $s = Get-RebootSchedule
+  return "Redemarrage planifie ($week $day $time), prochain : $($s.nextRunAt)"
+}
+
+function Remove-RebootSchedule {
+  $svc = New-Object -ComObject Schedule.Service
+  $svc.Connect()
+  $folder = $null
+  try { $folder = $svc.GetFolder($RebootTaskFolder) } catch { }
+  $had = $false
+  if ($folder) { try { [void]$folder.GetTask($RebootTaskName); $had = $true } catch { } }
+  if ($had) { $folder.DeleteTask($RebootTaskName, 0) }
+  if (Test-Path $RebootScript) { Remove-Item $RebootScript -Force }
+  if ($had) { return 'Redemarrage mensuel supprime' } else { return 'Aucun redemarrage mensuel planifie' }
+}
+
 function Invoke-RemoteActions($Actions, [string]$Token) {
   foreach ($a in @($Actions | Where-Object { $_ -and $_.id })) {
     $ok = $false
@@ -1479,6 +1645,8 @@ function Invoke-RemoteActions($Actions, [string]$Token) {
         'restart-service' { $msg = Restart-Monitored ([string]$a.target) }
         'time-resync' { $msg = Invoke-TimeResync }
         'cleanup' { $msg = Invoke-Cleanup ([string]$a.target) }
+        'reboot-schedule' { $msg = Set-RebootSchedule ([string]$a.target) }
+        'reboot-unschedule' { $msg = Remove-RebootSchedule }
         default { throw "action inconnue : $($a.kind)" }
       }
       $ok = $true

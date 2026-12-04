@@ -36,7 +36,7 @@ const LIGHTS: [string, string][] = [
   ['Matériel', 'Journal Windows : erreurs disque, NTFS, écran bleu, arrêt inattendu ; état SMART dégradé, disque vieillissant ou trop chaud, SSD usé ; RAID dégradé ou erreurs du pilote RAID.'],
   ['Services', 'Apache2.4, EzGED ou MySQL arrêtés ou redémarrés récemment, MariaDB injoignable, erreurs dans ses journaux.'],
   ['Web', 'Le démon EzGED ou le site Apache ne répond pas, ou renvoie une erreur.'],
-  ['Files', 'Fichiers bloqués dans une file de traitement EzGED (OCR, import…) depuis plus d’une heure.'],
+  ['Files', 'Fichiers bloqués dans une file de traitement EzGED (OCR, import…) depuis plus d’une heure, ou document oublié depuis plus de 30 jours dans le dossier de dépôt wait (seuils réglables dans Paramètres).'],
   ['Dump', 'Sauvegarde MariaDB absente, trop ancienne, anormalement petite, ou illisible (archive tronquée, fichier vide, export SQL interrompu).'],
   ['Veeam', 'Sauvegarde Veeam en échec, trop ancienne ou service arrêté.'],
   ['SSL', 'Certificat Apache qui expire bientôt.'],
@@ -56,7 +56,7 @@ const THRESHOLDS: [string, string, string][] = [
   ['RAID : disque virtuel, contrôleur', 'dégradé', 'en panne'],
   ['RAID : erreurs du pilote (7 jours)', 'plus anciennes que 24 h', 'dans les 24 h'],
   ['Veeam', '> 74 h', '> 98 h'],
-  ['File de traitement', 'plus ancien > 1 h', '—'],
+  ['File de traitement (réglable par file dans Paramètres)', 'plus ancien > 1 h, > 30 j pour wait', '—'],
   ['Certificat SSL', '≤ 15 jours', '≤ 3 jours'],
   ['Agent sans nouvelles', '—', '> 5 min (hors ligne)'],
 ];
@@ -144,6 +144,17 @@ export default function Help() {
                 aperçu du nombre de fichiers et de la place libérée. Exécuté par l&apos;agent dans la minute, avec historique et résultat.
                 Liste fermée, aucun script libre. Le redémarrage automatique des services arrêtés s&apos;active dans la page Paramètres
                 (une tentative par heure et par service).
+              </dd>
+              <dt className="font-medium">Redémarrage mensuel</dt>
+              <dd className="text-muted">
+                Avec l&apos;agent 0.4.17, la carte « Actions à distance » planifie un redémarrage du serveur chaque mois (par exemple le
+                1er dimanche à 23:00) : tâche « EzGedCC\Redemarrage mensuel » du Planificateur, en SYSTEM. À chaque passage, l&apos;agent
+                attend la fin d&apos;un dump en cours (une heure au plus), arrête proprement EzGED, Apache puis MariaDB, puis redémarre
+                Windows. Si MariaDB ne s&apos;arrête pas, le redémarrage est annulé et les services relancés. Pendant la fenêtre de
+                maintenance (5 min avant à 30 min après), l&apos;agent muet et les services arrêtés n&apos;ouvrent pas d&apos;alerte ni de
+                bandeau ; un serveur ou un service pas revenu ensuite est signalé normalement, en critique. Un passage annulé donne
+                l&apos;alerte « Redémarrage mensuel non effectué ». La console signale un créneau qui chevauche le dump ou Veeam, et refuse
+                de planifier tant qu&apos;un risque matériel critique est ouvert. Créneau manqué (serveur éteint) : pas de rattrapage.
               </dd>
               <dt className="font-medium">Versions</dt>
               <dd className="text-muted">

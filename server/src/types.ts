@@ -143,6 +143,18 @@ export interface Snapshot {
   agent?: { durationMs?: number; inventory?: boolean; errors?: { name: string; error: string }[]; ps?: string; dotnet?: number | null; autoUpdate?: boolean };
   /** Veeam Agent for Windows, absent (null) si non installé. */
   veeam?: VeeamInfo | null;
+  /**
+   * Redémarrage mensuel planifié par la console (agent 0.4.17+), null si aucun. schedule = "FIRST SUN 23:00".
+   * lastResult = code de fin de la tâche (0 = redémarrage lancé ; 2 dump en cours, 3 service non arrêté, 4 shutdown en échec).
+   */
+  rebootSchedule?: {
+    schedule: string | null;
+    enabled: boolean;
+    nextRunAt: string | null;
+    lastRunAt: string | null;
+    lastResult: number | null;
+    lastLog: string | null;
+  } | null;
   queues?: Record<string, QueueInfo>;
   db?: {
     ok: boolean;

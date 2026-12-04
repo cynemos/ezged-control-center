@@ -23,7 +23,76 @@ interface ActionsResponse {
   kinds: Record<string, string>;
   services: { name: string; label: string; status: string }[];
   cleanup: CleanupView;
+  reboot: RebootView;
   history: ActionItem[];
+}
+
+interface RebootView {
+  agentMin: string;
+  agentOk: boolean;
+  current: {
+    schedule: string | null;
+    enabled: boolean;
+    nextRunAt: string | null;
+    lastRunAt: string | null;
+    lastResult: number | null;
+    lastLog: string | null;
+  } | null;
+  dumpAt: string | null;
+  veeamAt: string | null;
+  hardwareRisks: string[];
+}
+
+const WEEKS: [string, string][] = [
+  ['FIRST', '1er'],
+  ['SECOND', '2e'],
+  ['THIRD', '3e'],
+  ['FOURTH', '4e'],
+  ['LAST', 'dernier'],
+];
+const DAYS: [string, string][] = [
+  ['MON', 'lundi'],
+  ['TUE', 'mardi'],
+  ['WED', 'mercredi'],
+  ['THU', 'jeudi'],
+  ['FRI', 'vendredi'],
+  ['SAT', 'samedi'],
+  ['SUN', 'dimanche'],
+];
+// Codes de fin du script de redémarrage (agent) et du Planificateur de tâches.
+const REBOOT_RESULT: Record<number, string> = {
+  0: 'redémarrage lancé',
+  2: 'annulé : dump en cours',
+  3: 'annulé : service non arrêté',
+  4: 'annulé : shutdown en échec',
+  267009: 'en cours',
+  267011: 'jamais lancé',
+};
+
+/** « FIRST SUN 23:00 » -> « 1er dimanche du mois à 23:00 ». */
+function scheduleLabel(spec: string | null): string {
+  const [w, d, t] = (spec ?? '').split(' ');
+  const week = WEEKS.find(([k]) => k === w)?.[1];
+  const day = DAYS.find(([k]) => k === d)?.[1];
+  return week && day && t ? `${week} ${day} du mois à ${t}` : (spec ?? 'créneau inconnu');
+}
+
+/** Minutes depuis minuit, heure locale du navigateur (celle des serveurs, en France). */
+function minuteOfDay(iso: string): number {
+  const d = new Date(iso);
+  return d.getHours() * 60 + d.getMinutes();
+}
+
+/** Le créneau tombe-t-il de 30 min avant à 2 h après l'heure habituelle (dump, Veeam) ? */
+function overlaps(time: string, iso: string | null): boolean {
+  if (!iso || Number.isNaN(Date.parse(iso))) return false;
+  const slot = Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+  const diff = (slot - minuteOfDay(iso) + 1440) % 1440;
+  return diff <= 120 || diff >= 1440 - 30;
+}
+
+function hhmm(iso: string): string {
+  return new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 }
 
 interface CleanupView {
@@ -42,7 +111,8 @@ const CLEANUP_HINT: Record<string, (c: CleanupView) => string> = {
   apacheLogs: () => 'Journaux .log et leurs rotations ; le journal en cours est récent, donc gardé.',
   ezgedLogs: () => 'Journaux .log et leurs rotations du dossier logdir et de jobd.',
   temp: () => 'Windows\\Temp et cache de téléchargement de Windows Update.',
-  queues: () => 'Fichiers bloqués dans les files (alertes « Files ») : documents jamais intégrés dans la GED.',
+  queues: () =>
+    'Fichiers bloqués dans les files (alertes « Files »), dossier de dépôt wait compris : documents jamais intégrés dans la GED.',
 };
 
 const STATUS: Record<ActionItem['status'], [string, 'ok' | 'warn' | 'crit' | 'muted']> = {
@@ -52,7 +122,7 @@ const STATUS: Record<ActionItem['status'], [string, 'ok' | 'warn' | 'crit' | 'mu
   failed: ['Échec', 'crit'],
 };
 
-/** Actions à distance d'un serveur : redémarrage d'un service surveillé, resynchronisation de l'heure. */
+/** Actions à distance d'un serveur : redémarrage d'un service, resynchronisation de l'heure, redémarrage mensuel, nettoyage. */
 export function RemoteActions({ serverId, agentVersion }: { serverId: string; agentVersion: string | null }) {
   const { data, error, reload } = usePoll<ActionsResponse>(`/api/servers/${serverId}/actions`, 10_000);
   const [busy, setBusy] = useState(false);
@@ -132,6 +202,15 @@ export function RemoteActions({ serverId, agentVersion }: { serverId: string; ag
       {msg && <p className={`mt-2 text-sm ${msg.ok ? 'text-ok' : 'text-crit'}`}>{msg.text}</p>}
 
       {data.agentOk && (
+        <RebootPlanner
+          r={data.reboot}
+          agentVersion={agentVersion}
+          busy={busy || data.history.some((h) => h.kind.startsWith('reboot-') && (h.status === 'pending' || h.status === 'running'))}
+          onRun={run}
+        />
+      )}
+
+      {data.agentOk && (
         <Cleanup
           c={data.cleanup}
           agentVersion={agentVersion}
@@ -168,6 +247,118 @@ export function RemoteActions({ serverId, agentVersion }: { serverId: string; ag
         </ul>
       )}
     </Card>
+  );
+}
+
+/** Redémarrage mensuel planifié : arrêt propre d'EzGED, Apache et MariaDB par l'agent, puis redémarrage. */
+function RebootPlanner({
+  r,
+  agentVersion,
+  busy,
+  onRun,
+}: {
+  r: RebootView;
+  agentVersion: string | null;
+  busy: boolean;
+  onRun: (kind: string, target: string | null, confirmText: string) => void;
+}) {
+  const [cw, cd, ct] = (r.current?.schedule ?? '').split(' ');
+  const [week, setWeek] = useState(cw || 'FIRST');
+  const [day, setDay] = useState(cd || 'SUN');
+  const [time, setTime] = useState(ct || '23:00');
+  const spec = `${week} ${day} ${time}`;
+  const validTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(time);
+  const warnings = [
+    overlaps(time, r.dumpAt) && `le dump MariaDB tourne habituellement vers ${hhmm(r.dumpAt!)} : un redémarrage pendant le dump le rend inutilisable`,
+    overlaps(time, r.veeamAt) && `la sauvegarde Veeam tourne habituellement vers ${hhmm(r.veeamAt!)}`,
+  ].filter(Boolean) as string[];
+  const cur = r.current;
+  const result = cur?.lastResult === null || cur?.lastResult === undefined ? null : (REBOOT_RESULT[cur.lastResult] ?? `code ${cur.lastResult}`);
+
+  return (
+    <div className="mt-4 border-t border-white/[0.06] pt-3">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+        <span className="text-sm font-medium">Redémarrage mensuel</span>
+        {cur ? (
+          <Pill tone={cur.enabled ? 'ok' : 'warn'}>{cur.enabled ? scheduleLabel(cur.schedule) : 'tâche désactivée'}</Pill>
+        ) : (
+          r.agentOk && <span className="text-xs text-muted">non planifié</span>
+        )}
+      </div>
+      {!r.agentOk ? (
+        <p className="text-sm text-muted">Agent {agentVersion ?? '?'} : la version {r.agentMin} est nécessaire.</p>
+      ) : (
+        <div className="space-y-2 text-sm">
+          {cur && (
+            <div className="text-xs text-muted">
+              Prochain : {cur.nextRunAt ? dateTime(cur.nextRunAt) : '—'}
+              {cur.lastRunAt && (
+                <>
+                  {' '}
+                  · dernier lancement {dateTime(cur.lastRunAt)}
+                  {result && <span className={cur.lastResult === 0 ? '' : 'text-warn'}> ({result})</span>}
+                </>
+              )}
+              {cur.lastLog && <div className="break-words">{cur.lastLog}</div>}
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <select value={week} onChange={(e) => setWeek(e.target.value)} aria-label="Semaine du mois">
+              {WEEKS.map(([k, l]) => (
+                <option key={k} value={k}>
+                  {l}
+                </option>
+              ))}
+            </select>
+            <select value={day} onChange={(e) => setDay(e.target.value)} aria-label="Jour">
+              {DAYS.map(([k, l]) => (
+                <option key={k} value={k}>
+                  {l}
+                </option>
+              ))}
+            </select>
+            <span className="text-muted">du mois à</span>
+            <input type="time" value={time} onChange={(e) => setTime(e.target.value)} aria-label="Heure" className="w-28" />
+            <Button
+              disabled={busy || !validTime || r.hardwareRisks.length > 0}
+              onClick={() =>
+                onRun(
+                  'reboot-schedule',
+                  spec,
+                  `Planifier le redémarrage du serveur le ${scheduleLabel(spec)} ?\n\n` +
+                    "À chaque passage, l'agent attend la fin d'un dump en cours, arrête proprement EzGED, Apache puis MariaDB, " +
+                    'puis redémarre Windows. La GED est indisponible quelques minutes ; les alertes sont suspendues 30 min.' +
+                    (warnings.length ? `\n\nAttention : ${warnings.join(' ; ')}.` : ''),
+                )
+              }
+            >
+              {cur ? 'Modifier' : 'Planifier'}
+            </Button>
+            {cur && (
+              <Button
+                disabled={busy}
+                onClick={() => onRun('reboot-unschedule', null, 'Supprimer le redémarrage mensuel planifié de ce serveur ?')}
+              >
+                Supprimer
+              </Button>
+            )}
+          </div>
+          {r.hardwareRisks.length > 0 ? (
+            <p className="text-xs text-crit">Risque matériel critique ouvert : un serveur qui redémarre pourrait ne pas revenir. {r.hardwareRisks[0]}</p>
+          ) : (
+            warnings.map((w) => (
+              <p key={w} className="text-xs text-warn">
+                Attention : {w}.
+              </p>
+            ))
+          )}
+          <p className="text-xs text-muted">
+            Arrêt propre d'EzGED, Apache et MariaDB avant le redémarrage ; annulé si un dump est en cours depuis plus d'une heure ou si MariaDB ne
+            s'arrête pas. Pas de rattrapage si le serveur était éteint au créneau.
+          </p>
+        </div>
+      )}
+    </div>
   );
 }
 

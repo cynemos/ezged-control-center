@@ -1,6 +1,7 @@
 import { config } from './config.js';
 import type { Db } from './db.js';
 import { notify } from './notify.js';
+import { queueThresholdMinutes } from './queues.js';
 import { serviceCause } from './servicecause.js';
 import type { Inventory, Snapshot } from './types.js';
 
@@ -31,7 +32,6 @@ export const THRESHOLDS = {
   // Veeam : souvent planifié du lundi au vendredi, d'où une marge couvrant le week-end (vendredi soir -> lundi soir = 72 h).
   veeamWarnHours: 74,
   veeamCritHours: 98,
-  queueWarnMinutes: 60,
   dumpShrinkRatio: 0.5, // dump < 50 % du précédent : tronqué ou base vidée
   diskFullWarnDays: 30, // tendance : disque plein dans moins de 30 j / 7 j
   diskFullCritDays: 7,
@@ -259,6 +259,15 @@ export function evaluate(snap: Snapshot, inv: Inventory | null, recentCpu: numbe
       });
   }
 
+  // Redémarrage mensuel : la tâche a tourné mais n'a pas redémarré le serveur (dump en cours, service bloqué).
+  const rb = snap.rebootSchedule;
+  if (rb?.lastRunAt && rb.lastResult !== null && ![0, 267009, 267011].includes(rb.lastResult) && Date.now() - Date.parse(rb.lastRunAt) < 7 * 86_400_000)
+    out.push({
+      rule: 'reboot:failed',
+      severity: 'warning',
+      message: `Redémarrage mensuel du ${frDate(rb.lastRunAt)} non effectué (code ${rb.lastResult})${rb.lastLog ? ` – ${rb.lastLog}` : ''}`.slice(0, 300),
+    });
+
   const raid = snap.raid;
   if (raid) {
     for (const c of raid.controllers ?? [])
@@ -297,8 +306,9 @@ export function evaluate(snap: Snapshot, inv: Inventory | null, recentCpu: numbe
       out.push({ rule: 'log:mariadb', severity: 'warning', message: `MariaDB : ${dbLog.errors} erreur(s) en 24 h – ${dbLog.last ?? ''}`.slice(0, 300) });
   }
 
+  // Seuil par file (Paramètres) : 1 h pour une file de traitement, 30 j pour le dossier de dépôt wait.
   for (const [name, q] of Object.entries(snap.queues ?? {})) {
-    if (q.oldestMin !== null && q.oldestMin >= THRESHOLDS.queueWarnMinutes)
+    if (q.oldestMin !== null && q.oldestMin >= queueThresholdMinutes(name))
       out.push({
         rule: `queue:${name}`,
         severity: 'warning',
@@ -343,7 +353,14 @@ async function serverLabel(db: Db, serverId: string): Promise<string> {
  * scope = 'report' : toutes les règles sauf "offline" sont gérées, et "offline" est fermée (le serveur a parlé).
  * scope = 'offline' : seule la règle "offline" est ouverte.
  */
-export async function syncAlerts(db: Db, serverId: string, findings: Finding[], scope: 'report' | 'offline', log: Log) {
+export async function syncAlerts(
+  db: Db,
+  serverId: string,
+  findings: Finding[],
+  scope: 'report' | 'offline',
+  log: Log,
+  frozen: (rule: string) => boolean = () => false,
+) {
   const open = await db.query<OpenAlert>(
     'SELECT id, rule, severity, message, detail FROM alerts WHERE server_id = $1 AND closed_at IS NULL',
     [serverId],
@@ -352,6 +369,7 @@ export async function syncAlerts(db: Db, serverId: string, findings: Finding[], 
   const label = await serverLabel(db, serverId);
 
   for (const f of findings) {
+    if (frozen(f.rule)) continue;
     const existing = openByRule.get(f.rule);
     if (!existing) {
       await db.query(
@@ -381,7 +399,7 @@ export async function syncAlerts(db: Db, serverId: string, findings: Finding[], 
   if (scope === 'report') {
     const active = new Set(findings.map((f) => f.rule));
     for (const a of open) {
-      if (!active.has(a.rule)) {
+      if (!active.has(a.rule) && !frozen(a.rule)) {
         await db.query('UPDATE alerts SET closed_at = now() WHERE id = $1', [a.id]);
         void notify(`[EzGed ControlCenter] ${isGedRule(a.rule) ? 'GED rétablie' : 'Résolu'} – ${label}`, a.message, log);
       }
@@ -391,12 +409,14 @@ export async function syncAlerts(db: Db, serverId: string, findings: Finding[], 
 
 /** Ouvre une alerte "offline" pour chaque serveur muet depuis plus de OFFLINE_MINUTES. */
 export async function checkOffline(db: Db, log: Log) {
-  const rows = await db.query<{ id: string; last_seen: Date }>(
-    `SELECT id, last_seen FROM servers
+  const rows = await db.query<{ id: string; last_seen: Date; snapshot: Snapshot | null }>(
+    `SELECT id, last_seen, snapshot FROM servers
       WHERE last_seen IS NOT NULL AND last_seen < now() - ($1 || ' minutes')::interval`,
     [String(config.offlineMinutes)],
   );
   for (const r of rows) {
+    // Redémarrage mensuel en cours : silence attendu, l'alerte attend la fin de la fenêtre.
+    if (inRebootWindow(r.snapshot)) continue;
     const minutes = Math.round((Date.now() - new Date(r.last_seen).getTime()) / 60_000);
     await syncAlerts(
       db,
@@ -466,10 +486,36 @@ export async function gedOutages(db: Db): Promise<Outage[]> {
   return [...by.values()];
 }
 
+/**
+ * Fenêtre de maintenance du redémarrage mensuel : de 5 min avant l'heure prévue à 30 min après, ou
+ * 30 min après le dernier lancement de la tâche (le prochain passage est alors déjà le mois suivant).
+ * Pendant la fenêtre, les arrêts attendus (agent muet, services, web, base) n'ouvrent pas d'alerte.
+ * Après, ils sont signalés normalement : un serveur ou un service qui n'est pas revenu passe en critique.
+ */
+export const REBOOT_WINDOW_BEFORE_MIN = 5;
+export const REBOOT_WINDOW_AFTER_MIN = 30;
+export function inRebootWindow(snap: Snapshot | null | undefined, now = Date.now()): boolean {
+  const r = snap?.rebootSchedule;
+  if (!r) return false;
+  const next = r.nextRunAt ? Date.parse(r.nextRunAt) : NaN;
+  const last = r.lastRunAt ? Date.parse(r.lastRunAt) : NaN;
+  if (!Number.isNaN(next) && now >= next - REBOOT_WINDOW_BEFORE_MIN * 60_000 && now <= next + REBOOT_WINDOW_AFTER_MIN * 60_000) return true;
+  return !Number.isNaN(last) && now >= last && now <= last + REBOOT_WINDOW_AFTER_MIN * 60_000;
+}
+
+/** Règles gelées pendant la fenêtre de maintenance : ni ouvertes, ni fermées. */
+const MAINTENANCE_PREFIXES = ['offline', 'service:', 'restart:', 'http', 'web', 'apache:', 'db', 'agent:', 'queue:', 'log:apache'];
+export function isMaintenanceRule(rule: string): boolean {
+  return MAINTENANCE_PREFIXES.some((p) => rule.startsWith(p));
+}
+
 /** Alertes matérielles critiques affichées en orange dans le bandeau : disque (journal Windows, SMART), RAID, corruption MariaDB. */
 export function isHardwareRiskRule(rule: string): boolean {
   return rule.startsWith('event:disk') || rule.startsWith('smart:') || rule.startsWith('raid:') || rule === 'log:mariadb';
 }
+
+/** Même filtre que isHardwareRiskRule, en SQL (alias a = alerts). */
+export const HARDWARE_RISK_SQL = "(a.rule LIKE 'event:disk%' OR a.rule LIKE 'smart:%' OR a.rule LIKE 'raid:%' OR a.rule = 'log:mariadb')";
 
 export interface HardwareRisk {
   id: string;
@@ -493,7 +539,7 @@ export async function hardwareRisks(db: Db): Promise<HardwareRisk[]> {
             a.rule, a.message, a.opened_at
        FROM alerts a JOIN servers s ON s.id = a.server_id LEFT JOIN clients c ON c.id = s.client_id
       WHERE a.closed_at IS NULL AND a.severity = 'critical' AND NOT a.acked
-        AND (a.rule LIKE 'event:disk%' OR a.rule LIKE 'smart:%' OR a.rule LIKE 'raid:%' OR a.rule = 'log:mariadb')
+        AND ${HARDWARE_RISK_SQL}
       ORDER BY a.opened_at`,
   );
   const by = new Map<string, HardwareRisk>();

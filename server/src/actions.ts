@@ -3,13 +3,16 @@ import type { Db } from './db.js';
 
 /**
  * Actions à distance exécutées par l'agent. Liste fermée, sans script libre : une console compromise
- * ne peut rien faire d'autre sur les serveurs que redémarrer un service surveillé ou resynchroniser l'heure.
+ * ne peut rien faire d'autre sur les serveurs que redémarrer un service surveillé, resynchroniser l'heure,
+ * nettoyer les vieux fichiers ou planifier le redémarrage mensuel (créneau seulement, script fixé par l'agent).
  */
 export const ACTIONS_AGENT_MIN = '0.4.9';
 export const ACTION_KINDS = {
   'restart-service': 'Redémarrage du service',
   'time-resync': "Resynchronisation de l'heure",
   cleanup: 'Nettoyage des vieux fichiers',
+  'reboot-schedule': 'Planification du redémarrage mensuel',
+  'reboot-unschedule': 'Suppression du redémarrage mensuel',
 } as const;
 export type ActionKind = keyof typeof ACTION_KINDS;
 /** Version d'agent requise par action (le nettoyage est arrivé après les deux autres). */
@@ -17,7 +20,12 @@ export const KIND_AGENT_MIN: Record<ActionKind, string> = {
   'restart-service': ACTIONS_AGENT_MIN,
   'time-resync': ACTIONS_AGENT_MIN,
   cleanup: '0.4.11',
+  'reboot-schedule': '0.4.17',
+  'reboot-unschedule': '0.4.17',
 };
+
+/** Créneau du redémarrage mensuel : semaine du mois, jour, heure. L'agent revérifie le même format. */
+export const REBOOT_SPEC_RE = /^(FIRST|SECOND|THIRD|FOURTH|LAST) (MON|TUE|WED|THU|FRI|SAT|SUN) (([01]\d|2[0-3]):[0-5]\d)$/;
 /** Catégories du nettoyage, dans l'ordre d'affichage. L'agent vérifie la même liste. */
 export const CLEANUP_SETS = {
   dumps: 'Dumps MariaDB',

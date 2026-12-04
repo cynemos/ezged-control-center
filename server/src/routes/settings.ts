@@ -1,10 +1,24 @@
 import type { FastifyInstance } from 'fastify';
 import type { Db } from '../db.js';
 import { sendTestMail } from '../notify.js';
+import { queueSettings, saveQueueSettings } from '../queues.js';
 import { cleanEmailList, mailSettings, mailSources, saveMailSettings, type MailSettingsInput } from '../settings.js';
 
 /** Routes de la page Paramètres (session requise : enregistrées dans le bloc privé). */
 export function settingsRoutes(priv: FastifyInstance, db: Db) {
+  // Seuil d'ancienneté par file EzGED (alertes « Files »).
+  priv.get('/api/settings/queues', async () => queueSettings());
+
+  priv.put<{ Body: { thresholds?: unknown } }>('/api/settings/queues', async (req, reply) => {
+    try {
+      await saveQueueSettings(db, req.body ?? {});
+    } catch (e) {
+      return reply.code(400).send({ error: e instanceof Error ? e.message : String(e) });
+    }
+    req.log.info({ thresholds: queueSettings().thresholds }, 'Seuils des files modifiés');
+    return { ok: true };
+  });
+
   // Le mot de passe SMTP n'est jamais renvoyé : seulement s'il est renseigné.
   priv.get('/api/settings/mail', async () => {
     const { smtpPassword, ...values } = mailSettings();

@@ -4,7 +4,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { ACTIONS_AGENT_MIN, actionSettings, recordAutoActions, takePendingActions } from '../actions.js';
-import { evaluate, syncAlerts } from '../alerts.js';
+import { evaluate, inRebootWindow, isMaintenanceRule, syncAlerts } from '../alerts.js';
 import { newToken, safeEqual, sha256 } from '../auth.js';
 import { config } from '../config.js';
 import type { Db } from '../db.js';
@@ -246,7 +246,9 @@ export function agentRoutes(app: FastifyInstance, db: Db) {
     const [inv] = await db.query<{ inventory: Inventory | null }>('SELECT inventory FROM servers WHERE id = $1', [server.id]);
     const diskFullDays = await diskTrend(db, server.id);
     const findings = evaluate(snapshot, inv?.inventory ?? null, recentCpu, diskFullDays);
-    await syncAlerts(db, server.id, findings, 'report', (msg) => req.log.warn(msg));
+    // Fenêtre du redémarrage mensuel : services, web et base gelés (ni ouverts ni fermés) jusqu'à la fin.
+    const maintenance = inRebootWindow(snapshot);
+    await syncAlerts(db, server.id, findings, 'report', (msg) => req.log.warn(msg), maintenance ? isMaintenanceRule : undefined);
 
     const script = config.agentAutoUpdate ? await agentScript() : null;
     const agentUpdate =
